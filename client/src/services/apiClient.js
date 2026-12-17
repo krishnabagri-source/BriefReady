@@ -1,9 +1,43 @@
 import axios from 'axios';
 import { getDeviceId } from '../utils/deviceId';
 
-const API_BASE_URL =
-  (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '') ||
-  'http://localhost:5000/api';
+/**
+ * Normalizes the backend API base URL from Vite env config.
+ * Strips quotes/trailing slashes, appends `/api` for origin-only URLs,
+ * and avoids falling back to localhost in production builds.
+ */
+export function resolveApiBaseUrl(rawUrl, isProd = import.meta.env.PROD) {
+  const cleaned =
+    typeof rawUrl === 'string'
+      ? rawUrl.trim().replace(/^['"]+|['"]+$/g, '').trim()
+      : '';
+
+  if (!cleaned) {
+    if (isProd) {
+      console.warn(
+        '[BriefReady] VITE_API_BASE_URL is not configured for production; falling back to /api.'
+      );
+      return '/api';
+    }
+    return 'http://localhost:5000/api';
+  }
+
+  const withoutTrailingSlash = cleaned.replace(/\/+$/, '');
+  if (/^https?:\/\//i.test(withoutTrailingSlash)) {
+    try {
+      const parsed = new URL(withoutTrailingSlash);
+      if (parsed.pathname === '/' || parsed.pathname === '') {
+        return `${withoutTrailingSlash}/api`;
+      }
+    } catch {
+      // Fall through to return the normalized string as-is
+    }
+  }
+
+  return withoutTrailingSlash;
+}
+
+const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
