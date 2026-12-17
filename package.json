@@ -2,6 +2,9 @@
   "name": "briefready",
   "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": "^20.0.0 || >=22.0.0"
+  },
   "description": "BriefReady — AI-powered project requirement clarification platform. Plan Better. Build Smarter.",
   "scripts": {
     "dev": "concurrently -n CLIENT,SERVER -c cyan,yellow \"npm run dev --prefix client\" \"npm run dev --prefix server\"",
