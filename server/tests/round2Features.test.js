@@ -9,7 +9,9 @@ import {
   clarificationChatSchema,
 } from '../src/validators/briefValidators.js';
 import { buildServerDemoChatReply } from '../src/services/ai/demoFallback.js';
-import { aiService } from '../src/services/ai/aiService.js';
+import { aiService, buildGeminiRequestConfig } from '../src/services/ai/aiService.js';
+import { env } from '../src/config/env.js';
+import { logger } from '../src/config/logger.js';
 import { createApp } from '../src/app.js';
 
 test('validateAndNormalizeAnalysis enforces needsHumanReview on assumptions and preserves Round 2 arrays', () => {
@@ -201,4 +203,69 @@ test('Express API serves stateless /api/briefs/analyze and /api/briefs/chat with
     }),
   });
   assert.equal(badChatRes.status, 400);
+});
+
+test('buildGeminiRequestConfig routes AQ. keys to Vertex Express and AIza keys to Gemini Developer API', () => {
+  const vertexCfg = buildGeminiRequestConfig('AQ.sample_express_key', 'gemini-2.0-flash');
+  assert.equal(vertexCfg.mode, 'vertex-express');
+  assert.equal(
+    vertexCfg.url,
+    'https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.0-flash:generateContent'
+  );
+  assert.equal(vertexCfg.headers['x-goog-api-key'], 'AQ.sample_express_key');
+  assert.equal(vertexCfg.url.includes('AQ.'), false);
+
+  const devCfg = buildGeminiRequestConfig('AIzaSampleDevKey', 'gemini-2.5-flash');
+  assert.equal(devCfg.mode, 'gemini-developer');
+  assert.equal(
+    devCfg.url,
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent'
+  );
+  assert.equal(devCfg.headers['x-goog-api-key'], 'AIzaSampleDevKey');
+  assert.equal(devCfg.url.includes('AIza'), false);
+});
+
+test('aiService logs status, provider, model, and sanitized errorMessage without leaking API key on 502', async (t) => {
+  const prevProvider = env.aiProvider;
+  const prevKey = env.geminiApiKey;
+  const prevModel = env.geminiModel;
+  env.aiProvider = 'gemini';
+  env.geminiApiKey = 'AQ.test_secret_value_12345';
+  env.geminiModel = 'gemini-2.0-flash';
+
+  const loggedErrors = [];
+  t.mock.method(logger, 'error', (msg, meta) => {
+    loggedErrors.push({ msg, meta });
+  });
+
+  t.mock.method(globalThis, 'fetch', async () =>
+    new Response(
+      JSON.stringify({
+        error: {
+          code: 403,
+          message: 'Permission denied for key AQ.test_secret_value_12345 on model gemini-2.0-flash',
+        },
+      }),
+      { status: 403, headers: { 'Content-Type': 'application/json' } }
+    )
+  );
+
+  t.after(() => {
+    env.aiProvider = prevProvider;
+    env.geminiApiKey = prevKey;
+    env.geminiModel = prevModel;
+  });
+
+  await assert.rejects(
+    () => aiService.analyzeRequirements('Build a modern e-commerce website with login.', 'req-123'),
+    (err) => err.statusCode === 502 && err.code === 'AI_PROVIDER_ERROR'
+  );
+
+  assert.equal(loggedErrors.length, 1);
+  assert.equal(loggedErrors[0].meta.provider, 'gemini');
+  assert.equal(loggedErrors[0].meta.model, 'gemini-2.0-flash');
+  assert.equal(loggedErrors[0].meta.statusCode, 403);
+  assert.equal(loggedErrors[0].meta.endpointMode, 'vertex-express');
+  assert.equal(loggedErrors[0].meta.errorMessage.includes('test_secret_value_12345'), false);
+  assert.equal(loggedErrors[0].meta.errorMessage.includes('[REDACTED_KEY]'), true);
 });

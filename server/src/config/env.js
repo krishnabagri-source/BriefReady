@@ -52,9 +52,15 @@ export function isOriginAllowed(origin, allowedOrigins = env.corsOrigins) {
   return false;
 }
 
+function stripWrappingQuotes(value) {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/^['"]+|['"]+$/g, '').trim();
+}
+
 function isPlaceholderValue(value) {
-  if (!value || !value.trim()) return true;
-  const normalized = value.trim().toLowerCase();
+  const cleaned = stripWrappingQuotes(value);
+  if (!cleaned) return true;
+  const normalized = cleaned.toLowerCase();
   return (
     normalized.startsWith('your_') ||
     normalized.includes('placeholder') ||
@@ -80,20 +86,20 @@ export const env = {
   corsOrigins: parseCorsOrigins(rawCorsOrigin),
   mongodbUri: isPlaceholderValue(process.env.MONGODB_URI)
     ? ''
-    : process.env.MONGODB_URI.trim(),
+    : stripWrappingQuotes(process.env.MONGODB_URI),
   aiProvider,
   anthropicApiKey: isPlaceholderValue(process.env.ANTHROPIC_API_KEY)
     ? ''
-    : process.env.ANTHROPIC_API_KEY.trim(),
-  anthropicModel: (process.env.ANTHROPIC_MODEL || 'claude-3-5-sonnet-latest').trim(),
+    : stripWrappingQuotes(process.env.ANTHROPIC_API_KEY),
+  anthropicModel: stripWrappingQuotes(process.env.ANTHROPIC_MODEL) || 'claude-3-5-sonnet-latest',
   openaiApiKey: isPlaceholderValue(process.env.OPENAI_API_KEY)
     ? ''
-    : process.env.OPENAI_API_KEY.trim(),
-  openaiModel: (process.env.OPENAI_MODEL || 'gpt-4o-mini').trim(),
+    : stripWrappingQuotes(process.env.OPENAI_API_KEY),
+  openaiModel: stripWrappingQuotes(process.env.OPENAI_MODEL) || 'gpt-4o-mini',
   geminiApiKey: isPlaceholderValue(process.env.GEMINI_API_KEY)
     ? ''
-    : process.env.GEMINI_API_KEY.trim(),
-  geminiModel: (process.env.GEMINI_MODEL || 'gemini-2.0-flash').trim(),
+    : stripWrappingQuotes(process.env.GEMINI_API_KEY),
+  geminiModel: stripWrappingQuotes(process.env.GEMINI_MODEL) || 'gemini-2.0-flash',
 };
 
 export function hasConfiguredAiKey(provider = env.aiProvider) {

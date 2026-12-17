@@ -21,13 +21,73 @@ import {
 
 const AI_REQUEST_TIMEOUT_MS = 30000;
 
-async function fetchAiWithTimeout(url, options) {
+function sanitizeProviderErrorText(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text
+    .replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]')
+    .replace(/\b(AQ\.|AIza|sk-)[A-Za-z0-9._-]+/g, '[REDACTED_KEY]')
+    .trim()
+    .slice(0, 300);
+}
+
+async function readProviderErrorMessage(response) {
+  try {
+    const rawText = await response.text();
+    if (!rawText) return response.statusText || 'Empty error response';
+    try {
+      const parsed = JSON.parse(rawText);
+      const msg = parsed?.error?.message || parsed?.message || rawText;
+      return sanitizeProviderErrorText(String(msg));
+    } catch {
+      return sanitizeProviderErrorText(rawText);
+    }
+  } catch {
+    return response.statusText || 'Unreadable error response';
+  }
+}
+
+export function isVertexExpressApiKey(apiKey) {
+  return typeof apiKey === 'string' && apiKey.trim().startsWith('AQ.');
+}
+
+/**
+ * Selects the appropriate Google Gemini REST endpoint and header auth:
+ * - Keys starting with `AQ.` are Vertex AI Express Mode keys -> aiplatform.googleapis.com
+ * - Standard Gemini Developer API keys (`AIza...`) -> generativelanguage.googleapis.com
+ */
+export function buildGeminiRequestConfig(apiKey, model) {
+  const trimmedKey = (apiKey || '').trim();
+  const encodedModel = encodeURIComponent((model || 'gemini-2.0-flash').trim());
+  const useVertexExpress = isVertexExpressApiKey(trimmedKey);
+  const url = useVertexExpress
+    ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodedModel}:generateContent`
+    : `https://generativelanguage.googleapis.com/v1beta/models/${encodedModel}:generateContent`;
+
+  return {
+    mode: useVertexExpress ? 'vertex-express' : 'gemini-developer',
+    url,
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': trimmedKey,
+    },
+  };
+}
+
+async function fetchAiWithTimeout(url, options, meta = {}) {
   try {
     return await fetch(url, {
       ...options,
       signal: AbortSignal.timeout(AI_REQUEST_TIMEOUT_MS),
     });
   } catch (err) {
+    logger.error('AI provider network error', {
+      provider: meta.provider || env.aiProvider,
+      model: meta.model || '',
+      endpointMode: meta.endpointMode,
+      errorName: err.name,
+      errorMessage: sanitizeProviderErrorText(err.message),
+    });
+
     if (err.name === 'TimeoutError' || err.name === 'AbortError') {
       throw new AppError(
         504,
@@ -52,23 +112,34 @@ function extractJsonText(rawText) {
 }
 
 async function callAnthropic(systemPrompt, userPrompt) {
-  const response = await fetchAiWithTimeout('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': env.anthropicApiKey,
-      'anthropic-version': '2023-06-01',
+  const response = await fetchAiWithTimeout(
+    'https://api.anthropic.com/v1/messages',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': env.anthropicApiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: env.anthropicModel,
+        max_tokens: 3000,
+        temperature: 0.2,
+        system: systemPrompt,
+        messages: [{ role: 'user', content: userPrompt }],
+      }),
     },
-    body: JSON.stringify({
-      model: env.anthropicModel,
-      max_tokens: 3000,
-      temperature: 0.2,
-      system: systemPrompt,
-      messages: [{ role: 'user', content: userPrompt }],
-    }),
-  });
+    { provider: 'anthropic', model: env.anthropicModel }
+  );
 
   if (!response.ok) {
+    const errorMessage = await readProviderErrorMessage(response);
+    logger.error('AI provider request failed', {
+      provider: 'anthropic',
+      model: env.anthropicModel,
+      statusCode: response.status,
+      errorMessage,
+    });
     throw new AppError(502, 'AI_PROVIDER_ERROR', 'The AI service is temporarily unavailable. Please retry.');
   }
 
@@ -77,24 +148,35 @@ async function callAnthropic(systemPrompt, userPrompt) {
 }
 
 async function callOpenAI(systemPrompt, userPrompt) {
-  const response = await fetchAiWithTimeout('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${env.openaiApiKey}`,
+  const response = await fetchAiWithTimeout(
+    'https://api.openai.com/v1/chat/completions',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${env.openaiApiKey}`,
+      },
+      body: JSON.stringify({
+        model: env.openaiModel,
+        temperature: 0.2,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
     },
-    body: JSON.stringify({
-      model: env.openaiModel,
-      temperature: 0.2,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ],
-    }),
-  });
+    { provider: 'openai', model: env.openaiModel }
+  );
 
   if (!response.ok) {
+    const errorMessage = await readProviderErrorMessage(response);
+    logger.error('AI provider request failed', {
+      provider: 'openai',
+      model: env.openaiModel,
+      statusCode: response.status,
+      errorMessage,
+    });
     throw new AppError(502, 'AI_PROVIDER_ERROR', 'The AI service is temporarily unavailable. Please retry.');
   }
 
@@ -103,31 +185,41 @@ async function callOpenAI(systemPrompt, userPrompt) {
 }
 
 async function callGemini(systemPrompt, userPrompt) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    env.geminiModel
-  )}:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`;
+  const { mode, url, headers } = buildGeminiRequestConfig(env.geminiApiKey, env.geminiModel);
 
-  const response = await fetchAiWithTimeout(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: systemPrompt }],
-      },
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: userPrompt }],
+  const response = await fetchAiWithTimeout(
+    url,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: systemPrompt }],
         },
-      ],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: 'application/json',
-      },
-    }),
-  });
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: userPrompt }],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: 'application/json',
+        },
+      }),
+    },
+    { provider: 'gemini', model: env.geminiModel, endpointMode: mode }
+  );
 
   if (!response.ok) {
+    const errorMessage = await readProviderErrorMessage(response);
+    logger.error('AI provider request failed', {
+      provider: 'gemini',
+      model: env.geminiModel,
+      endpointMode: mode,
+      statusCode: response.status,
+      errorMessage,
+    });
     throw new AppError(502, 'AI_PROVIDER_ERROR', 'The AI service is temporarily unavailable. Please retry.');
   }
 
