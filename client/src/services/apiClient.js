@@ -77,6 +77,23 @@ export async function submitClarificationsApi({
   return data;
 }
 
+export async function clarificationChatApi({
+  briefId,
+  rawText,
+  analysis,
+  message,
+  history,
+}) {
+  const { data } = await apiClient.post('/briefs/chat', {
+    briefId,
+    rawText,
+    analysis,
+    message,
+    history,
+  });
+  return data;
+}
+
 export async function listBriefsApi(params = {}) {
   const { data } = await apiClient.get('/briefs', { params });
   return data;

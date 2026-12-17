@@ -30,6 +30,7 @@ export function BriefsListPage({
   const [statusFilter, setStatusFilter] = useState('all');
   const [dateFilter, setDateFilter] = useState('all');
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [busyId, setBusyId] = useState(null);
 
   const filtered = useMemo(() => {
     const now = Date.now();
@@ -64,15 +65,26 @@ export function BriefsListPage({
   }, [briefs, query, statusFilter, dateFilter, computeBriefStatus]);
 
   const handleDuplicate = async (id) => {
-    const copy = await duplicateBrief(id);
-    if (copy) toast.success('Brief duplicated');
+    if (busyId) return;
+    setBusyId(id);
+    try {
+      const copy = await duplicateBrief(id);
+      if (copy) toast.success('Brief duplicated');
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleConfirmDelete = async () => {
-    if (!deleteTarget) return;
-    await deleteBrief(deleteTarget.id);
-    setDeleteTarget(null);
-    toast.success('Brief deleted');
+    if (!deleteTarget || busyId) return;
+    setBusyId(deleteTarget.id);
+    try {
+      await deleteBrief(deleteTarget.id);
+      setDeleteTarget(null);
+      toast.success('Brief deleted');
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleReExport = (brief) => {
@@ -230,6 +242,7 @@ export function BriefsListPage({
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
+                    disabled={busyId === brief.id}
                     onClick={() => handleDuplicate(brief.id)}
                   >
                     <Copy size={14} /> Duplicate
@@ -237,6 +250,7 @@ export function BriefsListPage({
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
+                    disabled={busyId === brief.id}
                     onClick={() => setDeleteTarget(brief)}
                   >
                     <Trash2 size={14} /> Delete

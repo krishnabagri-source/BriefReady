@@ -1,0 +1,204 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  validateAndNormalizeAnalysis,
+  validateAndNormalizeChatResponse,
+} from '../src/schemas/analysisSchema.js';
+import {
+  briefUpsertSchema,
+  clarificationChatSchema,
+} from '../src/validators/briefValidators.js';
+import { buildServerDemoChatReply } from '../src/services/ai/demoFallback.js';
+import { aiService } from '../src/services/ai/aiService.js';
+import { createApp } from '../src/app.js';
+
+test('validateAndNormalizeAnalysis enforces needsHumanReview on assumptions and preserves Round 2 arrays', () => {
+  const rawText = 'Build a modern e-commerce website with user login.';
+  const candidate = {
+    projectTitle: 'Storefront',
+    summary: 'E-commerce site with login.',
+    projectType: 'Web App',
+    confirmed: [],
+    unclear: [],
+    missing: [],
+    hiddenRequirements: [
+      { id: 'h1', title: 'Password reset', description: 'Forgot password flow', why: 'Security' },
+    ],
+    dependencies: [
+      { id: 'd1', item: 'Checkout', dependsOn: 'Payment gateway account', risk: 'KYC delay' },
+    ],
+    assumptions: [
+      {
+        id: 'a1',
+        statement: 'Single currency USD',
+        impact: 'Checkout configuration',
+        needsHumanReview: false,
+      },
+    ],
+    scopeWarnings: [],
+    vagueTerms: [],
+    clarificationQuestions: [],
+    deliverables: [],
+    completeness: { percentage: 40, explanation: 'Partial.' },
+  };
+
+  const result = validateAndNormalizeAnalysis(candidate, rawText);
+  assert.equal(result.valid, true);
+  assert.equal(result.data.hiddenRequirements.length, 1);
+  assert.equal(result.data.dependencies.length, 1);
+  assert.equal(result.data.assumptions[0].needsHumanReview, true);
+});
+
+test('validateAndNormalizeChatResponse filters out unknown questionIds', () => {
+  const analysis = {
+    clarificationQuestions: [
+      {
+        id: 'q-1',
+        relatedRequirementId: 'unc-2',
+        text: 'Which payment methods do you need at launch?',
+        status: 'pending',
+      },
+    ],
+  };
+
+  const valid = validateAndNormalizeChatResponse(
+    {
+      reply: 'Staged Stripe update for your approval.',
+      followUpQuestion: 'What is your timeline?',
+      suggestedDetailsToConfirm: ['Confirm timeline'],
+      proposedUpdates: [
+        {
+          questionId: 'q-1',
+          proposedAnswer: 'Stripe and cards',
+          rationale: 'User specified Stripe',
+        },
+        {
+          questionId: 'unknown-q',
+          proposedAnswer: 'Should be filtered out',
+        },
+      ],
+    },
+    analysis
+  );
+
+  assert.equal(valid.valid, true);
+  assert.equal(valid.data.proposedUpdates.length, 1);
+  assert.equal(valid.data.proposedUpdates[0].questionId, 'q-1');
+  assert.equal(valid.data.proposedUpdates[0].questionText, 'Which payment methods do you need at launch?');
+});
+
+test('clarificationChatSchema validates message length and briefUpsertSchema accepts revisions', () => {
+  assert.equal(
+    clarificationChatSchema.safeParse({
+      rawText: 'Build a modern e-commerce website.',
+      analysis: {},
+      message: '   ',
+    }).success,
+    false
+  );
+
+  assert.equal(
+    clarificationChatSchema.safeParse({
+      rawText: 'Build a modern e-commerce website.',
+      analysis: {},
+      message: 'Use Stripe for payments',
+    }).success,
+    true
+  );
+
+  assert.equal(
+    briefUpsertSchema.safeParse({
+      title: 'Storefront',
+      rawText: 'Build a modern e-commerce website.',
+      analysis: {},
+      revisions: [
+        {
+          id: 'rev-1',
+          timestamp: new Date().toISOString(),
+          action: 'Initial brief analysis created',
+          completenessPct: 36,
+          answeredCount: 0,
+          pendingCount: 5,
+        },
+      ],
+    }).success,
+    true
+  );
+});
+
+test('buildServerDemoChatReply stages proposed update without auto-resolving other pending items', () => {
+  const analysis = {
+    unclear: [{ id: 'u1', title: 'Payment methods', reason: 'Gateway missing' }],
+    missing: [{ id: 'm1', title: 'Timeline' }],
+    hiddenRequirements: [{ id: 'h1', title: 'Webhooks' }],
+    assumptions: [{ id: 'a1', statement: 'Single currency' }],
+    clarificationQuestions: [
+      { id: 'q-1', relatedRequirementId: 'u1', text: 'Which payment methods do you need?', status: 'pending' },
+      { id: 'q-2', relatedRequirementId: 'm1', text: 'What is your target launch timeline?', status: 'pending' },
+    ],
+  };
+
+  const reply = buildServerDemoChatReply({
+    analysis,
+    message: 'We will use Stripe for payments',
+  });
+
+  assert.equal(reply.proposedUpdates.length, 1);
+  assert.equal(reply.proposedUpdates[0].questionId, 'q-1');
+  assert.equal(reply.followUpQuestion, 'What is your target launch timeline?');
+});
+
+test('Express API serves stateless /api/briefs/analyze and /api/briefs/chat without MongoDB', async (t) => {
+  t.mock.method(aiService, 'isConfigured', () => false);
+  const app = createApp({ corsOrigins: ['http://localhost:5173'] });
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-Device-Id': '550e8400-e29b-41d4-a716-446655440000',
+  };
+
+  const analyzeRes = await fetch(`${baseUrl}/api/briefs/analyze`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      rawText: 'Build a modern e-commerce website with user login, payments and an admin dashboard.',
+    }),
+  });
+  assert.equal(analyzeRes.status, 200);
+  const analyzeJson = await analyzeRes.json();
+  assert.ok(Array.isArray(analyzeJson.analysis.hiddenRequirements));
+  assert.ok(Array.isArray(analyzeJson.analysis.dependencies));
+  assert.ok(Array.isArray(analyzeJson.analysis.assumptions));
+
+  const chatRes = await fetch(`${baseUrl}/api/briefs/chat`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      rawText: 'Build a modern e-commerce website with user login, payments and an admin dashboard.',
+      analysis: analyzeJson.analysis,
+      message: 'Explain unclear items',
+      history: [],
+    }),
+  });
+  assert.equal(chatRes.status, 200);
+  const chatJson = await chatRes.json();
+  assert.equal(typeof chatJson.chat.reply, 'string');
+  assert.ok(chatJson.chat.reply.length > 0);
+
+  const badChatRes = await fetch(`${baseUrl}/api/briefs/chat`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      rawText: 'Build a modern e-commerce website with user login.',
+      analysis: analyzeJson.analysis,
+      message: '   ',
+    }),
+  });
+  assert.equal(badChatRes.status, 400);
+});

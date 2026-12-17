@@ -24,6 +24,23 @@ export const clarificationsRequestSchema = z.object({
   answers: z.array(clarificationAnswerItemSchema),
 });
 
+export const chatTurnSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  text: z.string().trim().min(1).max(2000),
+});
+
+export const clarificationChatSchema = z.object({
+  briefId: z.string().optional(),
+  rawText: z.string().trim().min(10).max(5000),
+  analysis: z.object({}).passthrough(),
+  message: z
+    .string({ required_error: 'Message is required.' })
+    .trim()
+    .min(1, 'Please enter a message before sending.')
+    .max(1000, 'Chat message cannot exceed 1000 characters.'),
+  history: z.array(chatTurnSchema).max(20).optional().default([]),
+});
+
 export const listBriefsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -42,6 +59,19 @@ export const briefUpsertSchema = z.object({
   provider: z.string().max(40).optional().default('demo'),
   analysis: z.object({}).passthrough(),
   briefSections: z.object({}).passthrough().optional(),
+  revisions: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(80),
+        timestamp: z.string().min(1).max(60),
+        action: z.string().min(1).max(160),
+        completenessPct: z.number().min(0).max(100).optional(),
+        answeredCount: z.number().int().min(0).optional(),
+        pendingCount: z.number().int().min(0).optional(),
+      })
+    )
+    .max(25)
+    .optional(),
 });
 
 export const briefIdParamSchema = z.object({

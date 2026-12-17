@@ -106,6 +106,54 @@ export const SAMPLE_ECOMMERCE_ANALYSIS = {
       why: 'Helps recommend build-vs-buy options (e.g., Stripe Checkout vs custom flow).',
     },
   ],
+  hiddenRequirements: [
+    {
+      id: 'hid-1',
+      title: 'Password reset & account recovery flow',
+      description: 'User login implies forgot-password emails, session expiry, and validation.',
+      why: 'Standard security expectation omitted from initial client message.',
+    },
+    {
+      id: 'hid-2',
+      title: 'Payment webhook reconciliation & failure handling',
+      description: 'Checkout requires idempotent webhook handling and failed/refunded states.',
+      why: 'Prevents lost orders when payment redirects drop.',
+    },
+    {
+      id: 'hid-3',
+      title: 'Admin role-based access & audit safety',
+      description: 'Admin dashboard requires protected routes separate from customer accounts.',
+      why: 'Protects inventory, pricing, and customer order data.',
+    },
+  ],
+  dependencies: [
+    {
+      id: 'dep-1',
+      item: 'Checkout & payment integration',
+      dependsOn: 'Merchant account verification & gateway API keys',
+      risk: 'Gateway KYC/approval can delay live launch by 1–2 weeks.',
+    },
+    {
+      id: 'dep-2',
+      item: 'Storefront catalog & launch readiness',
+      dependsOn: 'Client-supplied product catalog, pricing, and tax rules',
+      risk: 'Missing SKU data blocks QA and launch.',
+    },
+  ],
+  assumptions: [
+    {
+      id: 'assump-1',
+      statement: 'Guest checkout vs mandatory account creation is not yet decided.',
+      impact: 'Affects cart-to-order conversion and checkout flow design.',
+      needsHumanReview: true,
+    },
+    {
+      id: 'assump-2',
+      statement: 'Single-currency pricing and standard shipping are assumed unless multi-region rules are confirmed.',
+      impact: 'Tax, shipping zones, and gateway settlement setup.',
+      needsHumanReview: true,
+    },
+  ],
   scopeWarnings: [
     {
       id: 'warn-1',

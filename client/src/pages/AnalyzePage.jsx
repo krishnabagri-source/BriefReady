@@ -4,7 +4,9 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  GitBranch,
   Info,
+  Layers,
   ShieldAlert,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -55,6 +57,9 @@ export function AnalyzePage() {
   const confirmed = analysis?.confirmed || [];
   const unclear = analysis?.unclear || [];
   const missing = analysis?.missing || [];
+  const hiddenRequirements = analysis?.hiddenRequirements || [];
+  const dependencies = analysis?.dependencies || [];
+  const assumptions = analysis?.assumptions || [];
   const scopeWarnings = analysis?.scopeWarnings || [];
 
   const handleSaveItem = (groupKey, itemId, updates) => {
@@ -154,6 +159,76 @@ export function AnalyzePage() {
                   </article>
                 );
               })
+            )}
+          </section>
+
+          <section className="card warnings-card" aria-label="Hidden requirements">
+            <h3 className="warnings-card__title">
+              <Layers size={18} color="var(--gold-700)" aria-hidden="true" />
+              <span>Hidden Requirements ({hiddenRequirements.length})</span>
+            </h3>
+            {hiddenRequirements.length === 0 ? (
+              <p className="req-group__empty">No implicit technical or operational requirements detected.</p>
+            ) : (
+              hiddenRequirements.map((hid) => (
+                <article key={hid.id} className="warning-item">
+                  <div className="warning-item__top">
+                    <span className="warning-item__msg">{hid.title}</span>
+                    <StatusBadge status="unclear" customLabel="Implicit" />
+                  </div>
+                  <p className="warning-item__reason">{hid.description}</p>
+                  {hid.why && (
+                    <p className="warning-item__reason" style={{ color: 'var(--text-muted)' }}>
+                      Why it matters: {hid.why}
+                    </p>
+                  )}
+                </article>
+              ))
+            )}
+          </section>
+
+          <section className="card warnings-card" aria-label="Dependencies">
+            <h3 className="warnings-card__title">
+              <GitBranch size={18} color="var(--gold-700)" aria-hidden="true" />
+              <span>Dependencies ({dependencies.length})</span>
+            </h3>
+            {dependencies.length === 0 ? (
+              <p className="req-group__empty">No blocking dependencies flagged.</p>
+            ) : (
+              dependencies.map((dep) => (
+                <article key={dep.id} className="warning-item">
+                  <div className="warning-item__top">
+                    <span className="warning-item__msg">{dep.item}</span>
+                    <StatusBadge status="pending" customLabel="Dependency" />
+                  </div>
+                  <p className="warning-item__reason">
+                    <strong>Depends on:</strong> {dep.dependsOn}
+                  </p>
+                  {dep.risk && <p className="warning-item__reason">Risk: {dep.risk}</p>}
+                </article>
+              ))
+            )}
+          </section>
+
+          <section className="card warnings-card" aria-label="Assumptions for human review">
+            <h3 className="warnings-card__title">
+              <AlertTriangle size={18} color="var(--status-unclear-text)" aria-hidden="true" />
+              <span>Assumptions for Human Review ({assumptions.length})</span>
+            </h3>
+            {assumptions.length === 0 ? (
+              <p className="req-group__empty">No unconfirmed assumptions flagged.</p>
+            ) : (
+              assumptions.map((assump) => (
+                <article key={assump.id} className="warning-item">
+                  <div className="warning-item__top">
+                    <span className="warning-item__msg">{assump.statement}</span>
+                    <StatusBadge status="pending" customLabel="Needs Review" />
+                  </div>
+                  {assump.impact && (
+                    <p className="warning-item__reason">Impact: {assump.impact}</p>
+                  )}
+                </article>
+              ))
             )}
           </section>
         </div>

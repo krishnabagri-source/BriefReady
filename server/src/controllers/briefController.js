@@ -6,6 +6,7 @@ import { Brief } from '../models/Brief.js';
 import {
   analyzeRequestSchema,
   clarificationsRequestSchema,
+  clarificationChatSchema,
   listBriefsQuerySchema,
   briefUpsertSchema,
   briefIdParamSchema,
@@ -25,6 +26,7 @@ function formatBriefDoc(doc) {
     provider: doc.provider || 'demo',
     analysis: doc.analysis,
     briefSections: doc.briefSections || {},
+    revisions: Array.isArray(doc.revisions) ? doc.revisions : [],
     createdAt: doc.createdAt?.toISOString?.() || doc.createdAt,
     updatedAt: doc.updatedAt?.toISOString?.() || doc.updatedAt,
   };
@@ -105,6 +107,38 @@ export async function submitClarifications(req, res, next) {
 
     res.status(200).json({
       analysis: result.analysis,
+      meta: {
+        isDemo: result.isDemo,
+        provider: result.provider,
+        requestId: req.requestId,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function chatClarification(req, res, next) {
+  try {
+    const parsed = clarificationChatSchema.safeParse(req.body);
+    if (!parsed.success) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        parsed.error.errors[0]?.message || 'Invalid chat request payload.'
+      );
+    }
+
+    const result = await aiService.clarificationChat({
+      rawText: parsed.data.rawText,
+      analysis: parsed.data.analysis,
+      message: parsed.data.message,
+      history: parsed.data.history,
+      requestId: req.requestId,
+    });
+
+    res.status(200).json({
+      chat: result.chat,
       meta: {
         isDemo: result.isDemo,
         provider: result.provider,
@@ -203,6 +237,7 @@ export async function createBrief(req, res, next) {
           provider: payload.provider,
           analysis: payload.analysis,
           briefSections: payload.briefSections || {},
+          revisions: payload.revisions || [],
         },
       },
       { new: true, upsert: true, setDefaultsOnInsert: true }

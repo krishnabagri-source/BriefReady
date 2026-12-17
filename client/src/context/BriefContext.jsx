@@ -1,10 +1,30 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { getDeviceId } from '../utils/deviceId';
 import { storageAdapter } from '../services/storageAdapter';
-import { buildDemoAnalysis } from '../utils/vagueTerms';
-import { analyzeBriefApi, submitClarificationsApi } from '../services/apiClient';
+import { buildDemoAnalysis, buildOfflineDemoChatReply } from '../utils/vagueTerms';
+import {
+  analyzeBriefApi,
+  clarificationChatApi,
+  submitClarificationsApi,
+} from '../services/apiClient';
 
 const BriefContext = createContext(null);
+
+function appendRevision(existingRevisions, action, briefData) {
+  const prev = Array.isArray(existingRevisions) ? existingRevisions : [];
+  const questions = briefData?.analysis?.clarificationQuestions || [];
+  const answeredCount = questions.filter((q) => q.status === 'answered').length;
+  const pendingCount = questions.length - answeredCount;
+  const entry = {
+    id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: new Date().toISOString(),
+    action,
+    completenessPct: briefData?.analysis?.completeness?.percentage ?? 0,
+    answeredCount,
+    pendingCount,
+  };
+  return [entry, ...prev].slice(0, 25);
+}
 
 function computeBriefStatus(brief) {
   const questions = brief?.analysis?.clarificationQuestions || [];
@@ -251,6 +271,11 @@ export function BriefProvider({ children }) {
           provider,
           analysis,
           briefSections: existing?.briefSections || {},
+          revisions: appendRevision(
+            existing?.revisions,
+            existing ? 'Re-analyzed project brief' : 'Initial brief analysis created',
+            { analysis }
+          ),
           createdAt: existing?.createdAt || new Date().toISOString(),
         };
 
@@ -279,6 +304,13 @@ export function BriefProvider({ children }) {
       if (!target) return null;
 
       const updatedBrief = applyLocalQuestionUpdate(target, questionId, answerValue, status);
+      updatedBrief.revisions = appendRevision(
+        target.revisions,
+        status === 'answered'
+          ? 'Answered clarification question'
+          : 'Marked clarification question Pending',
+        updatedBrief
+      );
       const saved = await persistBrief(updatedBrief);
       logActivity(
         'updated',
@@ -339,12 +371,87 @@ export function BriefProvider({ children }) {
           ...target,
           completedSteps: Array.from(new Set([...(target.completedSteps || []), 'clarify'])),
           analysis: nextAnalysis,
+          revisions: appendRevision(target.revisions, 'Synced clarifications with AI', {
+            analysis: nextAnalysis,
+          }),
         });
         logActivity('updated', `Synced clarifications for "${saved.title}"`, saved.id);
         return saved;
       } finally {
         setIsSyncingClarifications(false);
       }
+    },
+    [getBriefById, logActivity, persistBrief]
+  );
+
+  const sendClarificationChat = useCallback(
+    async (briefId, message, history = []) => {
+      const target = getBriefById(briefId);
+      if (!target || !target.analysis) {
+        throw new Error('Brief not found.');
+      }
+
+      try {
+        const response = await clarificationChatApi({
+          briefId: target.id,
+          rawText: target.rawText,
+          analysis: target.analysis,
+          message,
+          history,
+        });
+        return {
+          ...response.chat,
+          isDemo: Boolean(response.meta?.isDemo),
+        };
+      } catch (err) {
+        if (err.response) {
+          const msg =
+            err.response.data?.error?.message ||
+            'Clarification assistant failed to respond. Please retry.';
+          throw new Error(msg);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return {
+          ...buildOfflineDemoChatReply({
+            rawText: target.rawText,
+            analysis: target.analysis,
+            message,
+          }),
+          isDemo: true,
+          demoReason: 'OFFLINE',
+        };
+      }
+    },
+    [getBriefById]
+  );
+
+  const applyApprovedChatUpdates = useCallback(
+    async (briefId, approvedUpdates) => {
+      const target = getBriefById(briefId);
+      if (!target || !target.analysis || !Array.isArray(approvedUpdates) || approvedUpdates.length === 0) {
+        return null;
+      }
+
+      let working = target;
+      for (const update of approvedUpdates) {
+        if (update.questionId && update.proposedAnswer?.trim()) {
+          working = applyLocalQuestionUpdate(
+            working,
+            update.questionId,
+            update.proposedAnswer.trim(),
+            'answered'
+          );
+        }
+      }
+
+      working.revisions = appendRevision(
+        target.revisions,
+        `Applied ${approvedUpdates.length} chat clarification update${approvedUpdates.length > 1 ? 's' : ''}`,
+        working
+      );
+      const saved = await persistBrief(working);
+      logActivity('updated', `Applied clarification chat update in "${saved.title}"`, saved.id);
+      return saved;
     },
     [getBriefById, logActivity, persistBrief]
   );
@@ -401,6 +508,9 @@ export function BriefProvider({ children }) {
           ...target.analysis,
           deliverables: nextDeliverables,
         },
+        revisions: activityMsg
+          ? appendRevision(target.revisions, activityMsg, target)
+          : target.revisions || [],
       });
       if (activityMsg) {
         logActivity('updated', activityMsg, saved.id);
@@ -425,6 +535,11 @@ export function BriefProvider({ children }) {
           ...(target.briefSections || {}),
           ...sectionsPayload,
         },
+        revisions: appendRevision(
+          target.revisions,
+          markCompleted ? 'Marked brief Completed' : 'Edited brief sections',
+          target
+        ),
       });
       logActivity(
         'updated',
@@ -541,6 +656,8 @@ export function BriefProvider({ children }) {
     analyzeRequirements,
     saveQuestionAnswer,
     syncClarificationsWithAi,
+    sendClarificationChat,
+    applyApprovedChatUpdates,
     updateRequirementItem,
     deleteRequirementItem,
     updateDeliverables,

@@ -126,6 +126,54 @@ export function buildServerDemoAnalysis(rawText) {
           why: 'Prevents handoff disputes.',
         },
       ],
+      hiddenRequirements: [
+        {
+          id: 'hid-1',
+          title: 'Password reset & account recovery flow',
+          description: 'User login implies forgot-password emails, session expiry, and validation.',
+          why: 'Standard security expectation omitted from brief.',
+        },
+        {
+          id: 'hid-2',
+          title: 'Payment webhook reconciliation & failure handling',
+          description: 'Checkout requires idempotent webhook handling and failed/refunded states.',
+          why: 'Prevents lost orders when payment redirects drop.',
+        },
+        {
+          id: 'hid-3',
+          title: 'Admin role-based access & audit safety',
+          description: 'Admin dashboard requires protected routes separate from customer accounts.',
+          why: 'Protects inventory, pricing, and order PII.',
+        },
+      ],
+      dependencies: [
+        {
+          id: 'dep-1',
+          item: 'Checkout & payment integration',
+          dependsOn: 'Merchant account verification & gateway API keys',
+          risk: 'Payment provider KYC/approval can delay live launch by 1–2 weeks.',
+        },
+        {
+          id: 'dep-2',
+          item: 'Storefront catalog & launch readiness',
+          dependsOn: 'Client-supplied product catalog, pricing, and tax rules',
+          risk: 'Missing SKU data blocks QA and launch.',
+        },
+      ],
+      assumptions: [
+        {
+          id: 'assump-1',
+          statement: 'Guest checkout vs mandatory account creation is not yet decided.',
+          impact: 'Affects cart-to-order conversion and checkout flow design.',
+          needsHumanReview: true,
+        },
+        {
+          id: 'assump-2',
+          statement: 'Single-currency pricing and standard shipping are assumed unless multi-region rules are confirmed.',
+          impact: 'Tax, shipping zones, and gateway settlement setup.',
+          needsHumanReview: true,
+        },
+      ],
       scopeWarnings: [
         {
           id: 'warn-1',
@@ -273,6 +321,30 @@ export function buildServerDemoAnalysis(rawText) {
         why: 'Prevents late-stage scope disagreements.',
       },
     ],
+    hiddenRequirements: [
+      {
+        id: 'hid-1',
+        title: 'Error states, validation & responsive layout',
+        description: 'Every interactive flow requires empty states, error handling, and mobile support.',
+        why: 'Clients rarely mention edge cases explicitly in initial messages.',
+      },
+    ],
+    dependencies: [
+      {
+        id: 'dep-1',
+        item: 'Production delivery schedule',
+        dependsOn: 'Client confirmation of scope boundaries and content assets',
+        risk: 'Unresolved ambiguities may trigger mid-sprint rework.',
+      },
+    ],
+    assumptions: [
+      {
+        id: 'assump-1',
+        statement: 'Only v1 MVP features from the original message are in scope unless expanded during clarification.',
+        impact: 'Prevents silent scope creep before sign-off.',
+        needsHumanReview: true,
+      },
+    ],
     scopeWarnings: [
       {
         id: 'warn-1',
@@ -392,5 +464,135 @@ export function applyServerDemoClarifications(analysis, answers) {
       percentage: nextPct,
       explanation: `Updated from client clarifications: ${answeredCount} of ${totalQuestions} clarification questions answered by client. Unanswered items remain Pending.`,
     },
+  };
+}
+
+/**
+ * Deterministic clarification assistant used when no live LLM API key is configured.
+ * Explains unclear items, suggests confirmations, and proposes explicit updates without auto-resolving.
+ */
+export function buildServerDemoChatReply({ analysis, message }) {
+  const lower = (message || '').toLowerCase();
+  const questions = analysis?.clarificationQuestions || [];
+  const pendingQuestions = questions.filter((q) => q.status !== 'answered');
+  const nextPending = pendingQuestions[0] || null;
+  const unclear = analysis?.unclear || [];
+  const missing = analysis?.missing || [];
+  const hidden = analysis?.hiddenRequirements || [];
+  const assumptions = analysis?.assumptions || [];
+
+  const suggestedDetailsToConfirm = [
+    ...pendingQuestions.slice(0, 2).map((q) => q.text),
+    ...missing.slice(0, 2).map((m) => `Confirm ${m.title.toLowerCase()}`),
+  ].slice(0, 4);
+
+  // If user explicitly asks for an explanation of ambiguities/hidden/assumptions
+  if (/(explain|unclear|ambig|why|hidden|depend|assum|risk|conflict)/.test(lower)) {
+    const parts = [];
+    if (unclear.length > 0) {
+      parts.push(
+        `Unclear items needing definition: ${unclear
+          .slice(0, 3)
+          .map((u) => `"${u.title}" (${u.reason})`)
+          .join('; ')}.`
+      );
+    }
+    if (hidden.length > 0) {
+      parts.push(
+        `Hidden requirements implied by the request: ${hidden
+          .slice(0, 2)
+          .map((h) => h.title)
+          .join(', ')}.`
+      );
+    }
+    if (assumptions.length > 0) {
+      parts.push(
+        `Flagged assumption for review: ${assumptions[0].statement}`
+      );
+    }
+    const reply =
+      parts.join(' ') ||
+      'All core items are currently clear. Review any remaining Pending questions before exporting.';
+    return {
+      reply,
+      followUpQuestion: nextPending ? nextPending.text : null,
+      suggestedDetailsToConfirm,
+      proposedUpdates: [],
+    };
+  }
+
+  // If user asks what to ask next or suggests missing details
+  if (/(what.*ask|next|suggest|missing|help|start)/.test(lower)) {
+    const reply = nextPending
+      ? `There are ${pendingQuestions.length} Pending clarification question${pendingQuestions.length === 1 ? '' : 's'}. Start by confirming: "${nextPending.text}"`
+      : 'All clarification questions are currently answered! You can proceed to the Deliverables Checklist or Export.';
+    return {
+      reply,
+      followUpQuestion: nextPending ? nextPending.text : null,
+      suggestedDetailsToConfirm,
+      proposedUpdates: [],
+    };
+  }
+
+  // Try matching an explicit user answer to a pending question by domain keywords or top pending question
+  const matchers = [
+    {
+      pattern: /(stripe|paypal|razorpay|upi|card|cash on delivery|cod|payment)/i,
+      qPattern: /payment|gateway/i,
+    },
+    {
+      pattern: /(week|month|day|quarter|deadline|launch|asap|q[1-4])/i,
+      qPattern: /timeline|launch|when/i,
+    },
+    {
+      pattern: /(admin|inventory|analytics|coupon|refund|role|order)/i,
+      qPattern: /admin|dashboard|manage/i,
+    },
+    {
+      pattern: /(minimal|dark|light|luxury|editorial|reference|figma|brand)/i,
+      qPattern: /style|modern|design|visual/i,
+    },
+    {
+      pattern: /(client provides|placeholder|copy|photo|asset|we provide)/i,
+      qPattern: /photo|content|copy|asset/i,
+    },
+  ];
+
+  let matchedQuestion = null;
+  for (const m of matchers) {
+    if (m.pattern.test(message)) {
+      matchedQuestion = pendingQuestions.find((q) => m.qPattern.test(q.text));
+      if (matchedQuestion) break;
+    }
+  }
+  if (!matchedQuestion && message.trim().length >= 4 && nextPending && !/\?$/.test(message.trim())) {
+    matchedQuestion = nextPending;
+  }
+
+  if (matchedQuestion) {
+    const remainingPending = pendingQuestions.filter((q) => q.id !== matchedQuestion.id);
+    return {
+      reply: `Got it—I prepared a proposed update for "${matchedQuestion.text}" using your exact answer. Review and click "Approve & Apply to Brief" below to mark it Confirmed (unanswered items stay Pending).`,
+      followUpQuestion: remainingPending[0]?.text || null,
+      suggestedDetailsToConfirm: remainingPending.slice(0, 3).map((q) => q.text),
+      proposedUpdates: [
+        {
+          questionId: matchedQuestion.id,
+          questionText: matchedQuestion.text,
+          relatedRequirementId: matchedQuestion.relatedRequirementId || '',
+          proposedAnswer: message.trim(),
+          rationale: 'Matched your explicit clarification response; awaiting your approval.',
+        },
+      ],
+    };
+  }
+
+  return {
+    reply: nextPending
+      ? `I noted your message. Nothing is auto-assumed—reply with a concrete client decision for "${nextPending.text}" and I will stage an update for your approval.`
+      : 'All listed clarification questions are answered. Let me know if you want to double-check hidden requirements or scope risks.',
+    followUpQuestion: nextPending ? nextPending.text : null,
+    suggestedDetailsToConfirm,
+    proposedUpdates: [],
   };
 }

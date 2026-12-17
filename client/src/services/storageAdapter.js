@@ -53,6 +53,7 @@ function upsertLocalBrief(brief) {
 class StorageAdapter {
   constructor() {
     this.mode = 'local'; // 'cloud' | 'local'
+    this._detectPromise = null;
   }
 
   getStatusLabel() {
@@ -60,13 +61,21 @@ class StorageAdapter {
   }
 
   async detectBackendStorage() {
-    try {
-      const health = await checkHealthApi();
-      this.mode = health?.dbConnected ? 'cloud' : 'local';
-    } catch {
-      this.mode = 'local';
+    if (this._detectPromise) {
+      return this._detectPromise;
     }
-    return this.mode;
+    this._detectPromise = (async () => {
+      try {
+        const health = await checkHealthApi();
+        this.mode = health?.dbConnected ? 'cloud' : 'local';
+      } catch {
+        this.mode = 'local';
+      } finally {
+        this._detectPromise = null;
+      }
+      return this.mode;
+    })();
+    return this._detectPromise;
   }
 
   getBriefsLocal() {

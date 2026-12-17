@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Sparkles, Trash2, ArrowRight, AlertCircle, RotateCcw } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -36,12 +36,17 @@ export function InputPage() {
   const [validationError, setValidationError] = useState('');
   const [apiError, setApiError] = useState('');
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const hydratedBriefIdRef = useRef(existingBrief?.id || null);
 
   useEffect(() => {
     if (searchParams.get('sample') === '1') {
       setRawText(SAMPLE_ECOMMERCE_TEXT);
       updateDraftText(SAMPLE_ECOMMERCE_TEXT, null);
-    } else if (existingBrief?.rawText) {
+    } else if (
+      existingBrief?.rawText &&
+      hydratedBriefIdRef.current !== existingBrief.id
+    ) {
+      hydratedBriefIdRef.current = existingBrief.id;
       setRawText(existingBrief.rawText);
     }
   }, [searchParams, existingBrief, updateDraftText]);
@@ -71,6 +76,7 @@ export function InputPage() {
   };
 
   const runAnalysis = async () => {
+    if (isAnalyzing) return;
     const trimmed = rawText.trim();
 
     if (!trimmed) {

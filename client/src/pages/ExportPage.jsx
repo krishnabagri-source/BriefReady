@@ -40,6 +40,7 @@ export function ExportPage() {
   const [sections, setSections] = useState(() => buildEditableSections(brief));
   const [regenOpen, setRegenOpen] = useState(false);
   const [keepAnswered, setKeepAnswered] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
     if (brief) {
@@ -75,9 +76,15 @@ export function ExportPage() {
   );
 
   const handleSaveChanges = async (markCompleted = false) => {
-    await updateBriefSections(brief.id, sections, markCompleted);
-    setEditing(false);
-    toast.success(markCompleted ? 'Brief saved & marked Completed' : 'Brief changes saved');
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      await updateBriefSections(brief.id, sections, markCompleted);
+      setEditing(false);
+      toast.success(markCompleted ? 'Brief saved & marked Completed' : 'Brief changes saved');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleCopy = async (mode) => {
@@ -139,9 +146,10 @@ export function ExportPage() {
             <button
               type="button"
               className="btn btn-primary btn-sm"
+              disabled={isSaving}
               onClick={() => handleSaveChanges(false)}
             >
-              <Save size={15} /> Save Changes
+              <Save size={15} /> {isSaving ? 'Saving…' : 'Save Changes'}
             </button>
           ) : (
             <button
@@ -212,9 +220,11 @@ export function ExportPage() {
           <button
             type="button"
             className="btn btn-primary btn-sm no-print"
+            disabled={isSaving || brief.status === 'completed'}
             onClick={() => handleSaveChanges(true)}
           >
-            <CheckCircle2 size={15} /> Mark Brief Completed
+            <CheckCircle2 size={15} />{' '}
+            {brief.status === 'completed' ? 'Completed' : 'Mark Brief Completed'}
           </button>
         </header>
 
@@ -513,6 +523,36 @@ export function ExportPage() {
           )}
         </section>
       </article>
+
+      <section className="card no-print" style={{ padding: 'var(--space-5)', marginTop: 'var(--space-5)' }} aria-label="Revision history">
+        <h3 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '10px' }}>
+          Revision History ({(brief.revisions || []).length})
+        </h3>
+        {!brief.revisions || brief.revisions.length === 0 ? (
+          <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>
+            No revision entries recorded yet. Changes saved from Analyze, Clarify, Checklist, or Export will appear here.
+          </p>
+        ) : (
+          <ul className="brief-section__list">
+            {brief.revisions.slice(0, 10).map((rev) => (
+              <li key={rev.id} className="brief-section__list-item">
+                <div>
+                  <strong>{rev.action}</strong>
+                  <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                    {new Date(rev.timestamp).toLocaleString()}
+                    {typeof rev.answeredCount === 'number'
+                      ? ` • ${rev.answeredCount} answered, ${rev.pendingCount ?? 0} pending`
+                      : ''}
+                  </div>
+                </div>
+                {typeof rev.completenessPct === 'number' && (
+                  <span className="del-group-tag">{rev.completenessPct}% complete</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <ConfirmDialog
         open={regenOpen}

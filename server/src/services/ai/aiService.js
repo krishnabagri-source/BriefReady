@@ -3,14 +3,20 @@ import { logger } from '../../config/logger.js';
 import { AppError } from '../../middleware/errorHandler.js';
 import {
   BRIEFREADY_SYSTEM_PROMPT,
+  CHAT_SYSTEM_PROMPT,
   buildAnalyzePrompt,
+  buildChatPrompt,
   buildClarificationPrompt,
   buildRepairPrompt,
 } from '../../prompts/systemPrompts.js';
-import { validateAndNormalizeAnalysis } from '../../schemas/analysisSchema.js';
+import {
+  validateAndNormalizeAnalysis,
+  validateAndNormalizeChatResponse,
+} from '../../schemas/analysisSchema.js';
 import {
   buildServerDemoAnalysis,
   applyServerDemoClarifications,
+  buildServerDemoChatReply,
 } from './demoFallback.js';
 
 const AI_REQUEST_TIMEOUT_MS = 30000;
@@ -129,14 +135,14 @@ async function callGemini(systemPrompt, userPrompt) {
   return json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
 }
 
-async function invokeProvider(userPrompt) {
+async function invokeProvider(userPrompt, systemPrompt = BRIEFREADY_SYSTEM_PROMPT) {
   if (env.aiProvider === 'anthropic') {
-    return callAnthropic(BRIEFREADY_SYSTEM_PROMPT, userPrompt);
+    return callAnthropic(systemPrompt, userPrompt);
   }
   if (env.aiProvider === 'openai') {
-    return callOpenAI(BRIEFREADY_SYSTEM_PROMPT, userPrompt);
+    return callOpenAI(systemPrompt, userPrompt);
   }
-  return callGemini(BRIEFREADY_SYSTEM_PROMPT, userPrompt);
+  return callGemini(systemPrompt, userPrompt);
 }
 
 /**
@@ -239,5 +245,61 @@ export const aiService = {
       provider: env.aiProvider,
       analysis: { ...updated, isDemo: false },
     };
+  },
+
+  async clarificationChat({ rawText, analysis, message, history = [], requestId }) {
+    if (!this.isConfigured()) {
+      logger.info('No LLM API key configured; returning demo clarification chat reply', {
+        requestId,
+        provider: env.aiProvider,
+      });
+      return {
+        isDemo: true,
+        provider: 'demo',
+        chat: buildServerDemoChatReply({ rawText, analysis, message, history }),
+      };
+    }
+
+    const prompt = buildChatPrompt({ rawText, analysis, message, history });
+    const attemptValidate = (rawResponse) => {
+      const cleaned = extractJsonText(rawResponse);
+      try {
+        const parsed = JSON.parse(cleaned);
+        return validateAndNormalizeChatResponse(parsed, analysis);
+      } catch (err) {
+        return { valid: false, errors: `Invalid JSON: ${err.message}`, data: null };
+      }
+    };
+
+    const firstOutput = await invokeProvider(prompt, CHAT_SYSTEM_PROMPT);
+    const firstCheck = attemptValidate(firstOutput);
+    if (firstCheck.valid) {
+      return {
+        isDemo: false,
+        provider: env.aiProvider,
+        chat: firstCheck.data,
+      };
+    }
+
+    logger.warn('AI chat output failed validation; attempting single repair retry', {
+      requestId,
+      provider: env.aiProvider,
+    });
+    const repairPrompt = buildRepairPrompt(firstOutput, firstCheck.errors);
+    const retryOutput = await invokeProvider(repairPrompt, CHAT_SYSTEM_PROMPT);
+    const retryCheck = attemptValidate(retryOutput);
+    if (retryCheck.valid) {
+      return {
+        isDemo: false,
+        provider: env.aiProvider,
+        chat: retryCheck.data,
+      };
+    }
+
+    throw new AppError(
+      502,
+      'AI_OUTPUT_INVALID',
+      'We could not format the AI chat reply cleanly. Please try again.'
+    );
   },
 };

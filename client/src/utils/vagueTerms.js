@@ -254,6 +254,30 @@ export function buildDemoAnalysis(rawText) {
     confirmed,
     unclear,
     missing,
+    hiddenRequirements: [
+      {
+        id: 'hid-custom-1',
+        title: 'Error states, validation & responsive layout',
+        description: 'Every interactive flow requires empty states, input validation, and mobile support.',
+        why: 'Clients rarely spell out edge cases in initial project messages.',
+      },
+    ],
+    dependencies: [
+      {
+        id: 'dep-custom-1',
+        item: 'Production delivery schedule',
+        dependsOn: 'Client confirmation of scope boundaries and content assets',
+        risk: 'Unresolved ambiguities may trigger mid-sprint rework.',
+      },
+    ],
+    assumptions: [
+      {
+        id: 'assump-custom-1',
+        statement: 'Only v1 MVP features from the original message are in scope unless expanded during clarification.',
+        impact: 'Prevents silent scope creep before sign-off.',
+        needsHumanReview: true,
+      },
+    ],
     scopeWarnings,
     vagueTerms: uniqueVagueTerms,
     vagueTermDetails,
@@ -278,5 +302,84 @@ export function buildDemoAnalysis(rawText) {
         { name: 'Acceptance Criteria', status: 'missing' },
       ],
     },
+  };
+}
+
+/**
+ * Local fallback chat assistant when the backend API is unreachable.
+ */
+export function buildOfflineDemoChatReply({ analysis, message }) {
+  const trimmed = (message || '').trim();
+  const lower = trimmed.toLowerCase();
+  const questions = analysis?.clarificationQuestions || [];
+  const pendingQuestions = questions.filter((q) => q.status !== 'answered');
+  const nextPending = pendingQuestions[0] || null;
+  const unclear = analysis?.unclear || [];
+  const missing = analysis?.missing || [];
+  const hidden = analysis?.hiddenRequirements || [];
+  const assumptions = analysis?.assumptions || [];
+
+  const suggestedDetailsToConfirm = [
+    ...pendingQuestions.slice(0, 2).map((q) => q.text),
+    ...missing.slice(0, 2).map((m) => `Confirm ${m.title.toLowerCase()}`),
+  ].slice(0, 4);
+
+  if (/(explain|unclear|ambig|why|hidden|depend|assum|risk|conflict)/.test(lower)) {
+    const parts = [];
+    if (unclear.length > 0) {
+      parts.push(
+        `Unclear items: ${unclear.slice(0, 3).map((u) => `"${u.title}" (${u.reason})`).join('; ')}.`
+      );
+    }
+    if (hidden.length > 0) {
+      parts.push(`Hidden requirements: ${hidden.slice(0, 2).map((h) => h.title).join(', ')}.`);
+    }
+    if (assumptions.length > 0) {
+      parts.push(`Assumption for review: ${assumptions[0].statement}`);
+    }
+    return {
+      reply: parts.join(' ') || 'Core requirements are listed above; check remaining Pending questions.',
+      followUpQuestion: nextPending ? nextPending.text : null,
+      suggestedDetailsToConfirm,
+      proposedUpdates: [],
+    };
+  }
+
+  if (/(what.*ask|next|suggest|missing|help|start)/.test(lower)) {
+    return {
+      reply: nextPending
+        ? `${pendingQuestions.length} question${pendingQuestions.length === 1 ? '' : 's'} remain Pending. Next suggested question: "${nextPending.text}"`
+        : 'All clarification questions are answered! Proceed to the Deliverables Checklist or Export.',
+      followUpQuestion: nextPending ? nextPending.text : null,
+      suggestedDetailsToConfirm,
+      proposedUpdates: [],
+    };
+  }
+
+  if (trimmed.length >= 4 && nextPending && !/\?$/.test(trimmed)) {
+    const remainingPending = pendingQuestions.filter((q) => q.id !== nextPending.id);
+    return {
+      reply: `Offline assistant staged an update for "${nextPending.text}" using your message. Click "Approve & Apply to Brief" below to save it as Confirmed (unanswered items stay Pending).`,
+      followUpQuestion: remainingPending[0]?.text || null,
+      suggestedDetailsToConfirm: remainingPending.slice(0, 3).map((q) => q.text),
+      proposedUpdates: [
+        {
+          questionId: nextPending.id,
+          questionText: nextPending.text,
+          relatedRequirementId: nextPending.relatedRequirementId || '',
+          proposedAnswer: trimmed,
+          rationale: 'Matched your response in offline mode; awaiting your approval.',
+        },
+      ],
+    };
+  }
+
+  return {
+    reply: nextPending
+      ? `Running in offline mode. Reply with a concrete decision for "${nextPending.text}" to stage an update for your approval.`
+      : 'All clarification questions are currently answered.',
+    followUpQuestion: nextPending ? nextPending.text : null,
+    suggestedDetailsToConfirm,
+    proposedUpdates: [],
   };
 }

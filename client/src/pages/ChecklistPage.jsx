@@ -183,6 +183,7 @@ export function ChecklistPage() {
   const [groupView, setGroupView] = useState(false);
   const [dragIdx, setDragIdx] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   const deliverables = brief?.analysis?.deliverables || [];
 
@@ -227,38 +228,55 @@ export function ChecklistPage() {
 
   const handleAdd = async (e) => {
     e.preventDefault();
-    if (!newTitle.trim()) return;
-    const item = {
-      id: `del-${Date.now()}`,
-      title: newTitle.trim(),
-      group: newGroup,
-      notes: newNotes.trim(),
-      source: 'confirmed',
-      approved: true,
-      completed: false,
-    };
-    await updateDeliverables(
-      brief.id,
-      [...deliverables, item],
-      `Added deliverable to "${brief.title}"`
-    );
-    setNewTitle('');
-    setNewNotes('');
-    toast.success('Deliverable added');
+    if (!newTitle.trim() || isSaving) return;
+    setIsSaving(true);
+    try {
+      const item = {
+        id: `del-${Date.now()}`,
+        title: newTitle.trim(),
+        group: newGroup,
+        notes: newNotes.trim(),
+        source: 'confirmed',
+        approved: true,
+        completed: false,
+      };
+      await updateDeliverables(
+        brief.id,
+        [...deliverables, item],
+        `Added deliverable to "${brief.title}"`
+      );
+      setNewTitle('');
+      setNewNotes('');
+      toast.success('Deliverable added');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleApproveSuggestion = async (itemId) => {
-    const next = deliverables.map((d) =>
-      d.id === itemId ? { ...d, approved: true } : d
-    );
-    await updateDeliverables(brief.id, next, `Approved AI deliverable in "${brief.title}"`);
-    toast.success('AI suggestion approved');
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      const next = deliverables.map((d) =>
+        d.id === itemId ? { ...d, approved: true } : d
+      );
+      await updateDeliverables(brief.id, next, `Approved AI deliverable in "${brief.title}"`);
+      toast.success('AI suggestion approved');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleDismissSuggestion = async (itemId) => {
-    const next = deliverables.filter((d) => d.id !== itemId);
-    await updateDeliverables(brief.id, next);
-    toast('AI suggestion dismissed');
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      const next = deliverables.filter((d) => d.id !== itemId);
+      await updateDeliverables(brief.id, next);
+      toast('AI suggestion dismissed');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleToggleCheck = async (itemId) => {
@@ -383,7 +401,7 @@ export function ChecklistPage() {
             onChange={(e) => setNewNotes(e.target.value)}
             aria-label="New deliverable notes"
           />
-          <button type="submit" className="btn btn-primary" disabled={!newTitle.trim()}>
+          <button type="submit" className="btn btn-primary" disabled={!newTitle.trim() || isSaving}>
             <Plus size={16} /> Add
           </button>
         </form>

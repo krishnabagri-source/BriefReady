@@ -35,6 +35,9 @@ export function buildBriefPlainText(brief) {
   const answered = questions.filter((q) => q.status === 'answered');
   const pending = questions.filter((q) => q.status !== 'answered');
   const warnings = analysis.scopeWarnings || [];
+  const hiddenRequirements = analysis.hiddenRequirements || [];
+  const dependencies = analysis.dependencies || [];
+  const assumptions = analysis.assumptions || [];
   const deliverables = (analysis.deliverables || []).filter(
     (d) => d.source === 'confirmed' || d.approved
   );
@@ -94,6 +97,27 @@ export function buildBriefPlainText(brief) {
           .map((w) => `- [${String(w.severity || 'medium').toUpperCase()}] ${w.message} — ${w.reason}`)
           .join('\n')
       : 'None flagged.',
+    ...(hiddenRequirements.length
+      ? [
+          ``,
+          `HIDDEN REQUIREMENTS (${hiddenRequirements.length})`,
+          ...hiddenRequirements.map((h) => `- ${h.title}: ${h.description}`),
+        ]
+      : []),
+    ...(dependencies.length
+      ? [
+          ``,
+          `DEPENDENCIES (${dependencies.length})`,
+          ...dependencies.map((d) => `- ${d.item} (Depends on: ${d.dependsOn})`),
+        ]
+      : []),
+    ...(assumptions.length
+      ? [
+          ``,
+          `ASSUMPTIONS FOR HUMAN REVIEW (${assumptions.length})`,
+          ...assumptions.map((a) => `- [NEEDS REVIEW] ${a.statement}`),
+        ]
+      : []),
     ``,
     `11. APPROVED DELIVERABLES (${deliverables.length})`,
     deliverables.length
@@ -121,6 +145,9 @@ export function buildBriefMarkdown(brief) {
   const answered = questions.filter((q) => q.status === 'answered');
   const pending = questions.filter((q) => q.status !== 'answered');
   const warnings = analysis.scopeWarnings || [];
+  const hiddenRequirements = analysis.hiddenRequirements || [];
+  const dependencies = analysis.dependencies || [];
+  const assumptions = analysis.assumptions || [];
   const deliverables = (analysis.deliverables || []).filter(
     (d) => d.source === 'confirmed' || d.approved
   );
@@ -179,6 +206,27 @@ export function buildBriefMarkdown(brief) {
           .map((w) => `- **[${String(w.severity || 'medium').toUpperCase()}]** ${w.message} — ${w.reason}`)
           .join('\n')
       : '- None flagged.',
+    ...(hiddenRequirements.length
+      ? [
+          ``,
+          `### Hidden Requirements`,
+          ...hiddenRequirements.map((h) => `- **${h.title}** — ${h.description}`),
+        ]
+      : []),
+    ...(dependencies.length
+      ? [
+          ``,
+          `### Dependencies`,
+          ...dependencies.map((d) => `- **${d.item}** — Depends on: ${d.dependsOn}`),
+        ]
+      : []),
+    ...(assumptions.length
+      ? [
+          ``,
+          `### Assumptions Flagged for Human Review`,
+          ...assumptions.map((a) => `- **[Needs Review]** ${a.statement}`),
+        ]
+      : []),
     ``,
     `## 11. Approved Deliverables`,
     deliverables.length
@@ -365,7 +413,7 @@ export function exportBriefToPdf(brief) {
     addWrappedParagraph('No pending questions remaining.', { muted: true });
   }
 
-  // 10. Scope Warnings
+  // 10. Scope Warnings & Risks
   const warnings = analysis.scopeWarnings || [];
   addSectionHeading('7', 'Scope Warnings');
   if (warnings.length > 0) {
@@ -375,6 +423,22 @@ export function exportBriefToPdf(brief) {
     });
   } else {
     addWrappedParagraph('No scope warnings flagged.', { muted: true });
+  }
+
+  const hiddenRequirements = analysis.hiddenRequirements || [];
+  const dependencies = analysis.dependencies || [];
+  const assumptions = analysis.assumptions || [];
+  if (hiddenRequirements.length || dependencies.length || assumptions.length) {
+    addSectionHeading('7b', 'Hidden Requirements, Dependencies & Assumptions');
+    hiddenRequirements.forEach((h) =>
+      addWrappedParagraph(`[HIDDEN REQUIREMENT] ${h.title} — ${h.description}`)
+    );
+    dependencies.forEach((d) =>
+      addWrappedParagraph(`[DEPENDENCY] ${d.item} (Depends on: ${d.dependsOn})`)
+    );
+    assumptions.forEach((a) =>
+      addWrappedParagraph(`[NEEDS HUMAN REVIEW] ${a.statement}`)
+    );
   }
 
   // 11. Approved Deliverables

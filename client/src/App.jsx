@@ -4,6 +4,7 @@ import { ThemeProvider } from './context/ThemeContext';
 import { BriefProvider } from './context/BriefContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppLayout } from './layouts/AppLayout';
+import { LandingPage } from './pages/LandingPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { InputPage } from './pages/InputPage';
 import { AnalyzePage } from './pages/AnalyzePage';
@@ -20,8 +21,9 @@ export default function App() {
         <BriefProvider>
           <BrowserRouter>
           <Routes>
+            <Route path="/" element={<LandingPage />} />
             <Route element={<AppLayout />}>
-              <Route path="/" element={<DashboardPage />} />
+              <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/brief/new" element={<InputPage />} />
               <Route path="/brief/:id/analyze" element={<AnalyzePage />} />
               <Route path="/brief/:id/clarify" element={<ClarifyPage />} />
@@ -52,7 +54,7 @@ export default function App() {
           </Routes>
         </BrowserRouter>
         <Toaster
-          position="bottom-right"
+          position="top-right"
           toastOptions={{
             duration: 2800,
             style: {

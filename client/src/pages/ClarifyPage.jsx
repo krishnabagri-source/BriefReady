@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
+  BotMessageSquare,
   Clock,
   Info,
   LayoutList,
@@ -13,6 +14,7 @@ import {
 import toast from 'react-hot-toast';
 import { StickyStepper } from '../components/StickyStepper';
 import { OriginalRequestPanel } from '../components/OriginalRequestPanel';
+import { ClarificationChat } from '../components/ClarificationChat';
 import { StatusBadge } from '../components/StatusBadge';
 import { BriefLoadingSkeleton } from '../components/BriefLoadingSkeleton';
 import { useBriefs } from '../context/BriefContext';
@@ -160,11 +162,13 @@ export function ClarifyPage() {
     isLoadingBriefs,
     saveQuestionAnswer,
     syncClarificationsWithAi,
+    sendClarificationChat,
+    applyApprovedChatUpdates,
     isSyncingClarifications,
   } = useBriefs();
 
   const brief = getBriefById(id);
-  const [viewMode, setViewMode] = useState('list'); // 'list' | 'single'
+  const [viewMode, setViewMode] = useState('list'); // 'list' | 'single' | 'chat'
   const [activeIndex, setActiveIndex] = useState(0);
   const [syncError, setSyncError] = useState('');
 
@@ -261,6 +265,13 @@ export function ClarifyPage() {
           >
             <LayoutList size={15} /> List view
           </button>
+          <button
+            type="button"
+            className={`clarify-view-btn ${viewMode === 'chat' ? 'clarify-view-btn--active' : ''}`}
+            onClick={() => setViewMode('chat')}
+          >
+            <BotMessageSquare size={15} /> AI Clarification Chat
+          </button>
         </div>
       </div>
 
@@ -306,7 +317,16 @@ export function ClarifyPage() {
         </div>
       )}
 
-      {totalCount === 0 ? (
+      {viewMode === 'chat' ? (
+        <ClarificationChat
+          brief={brief}
+          onSendMessage={(msg, history) => sendClarificationChat(brief.id, msg, history)}
+          onApplyProposedUpdate={async (update) => {
+            await applyApprovedChatUpdates(brief.id, [update]);
+            toast.success('Clarification answer applied to brief');
+          }}
+        />
+      ) : totalCount === 0 ? (
         <div className="card" style={{ padding: '32px', textAlign: 'center' }}>
           <h2>No clarification questions generated</h2>
           <p style={{ color: 'var(--text-muted)', marginTop: 6 }}>

@@ -66,6 +66,45 @@ export const analysisJsonSchema = {
         },
       },
     },
+    hiddenRequirements: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['id', 'title', 'description', 'why'],
+        properties: {
+          id: { type: 'string', minLength: 1 },
+          title: { type: 'string', minLength: 1 },
+          description: { type: 'string' },
+          why: { type: 'string' },
+        },
+      },
+    },
+    dependencies: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['id', 'item', 'dependsOn', 'risk'],
+        properties: {
+          id: { type: 'string', minLength: 1 },
+          item: { type: 'string', minLength: 1 },
+          dependsOn: { type: 'string', minLength: 1 },
+          risk: { type: 'string' },
+        },
+      },
+    },
+    assumptions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['id', 'statement', 'impact'],
+        properties: {
+          id: { type: 'string', minLength: 1 },
+          statement: { type: 'string', minLength: 1 },
+          impact: { type: 'string' },
+          needsHumanReview: { type: 'boolean' },
+        },
+      },
+    },
     scopeWarnings: {
       type: 'array',
       items: {
@@ -134,7 +173,36 @@ export const analysisJsonSchema = {
   },
 };
 
+export const chatResponseJsonSchema = {
+  type: 'object',
+  additionalProperties: true,
+  required: ['reply'],
+  properties: {
+    reply: { type: 'string', minLength: 1 },
+    followUpQuestion: { type: ['string', 'null'] },
+    suggestedDetailsToConfirm: {
+      type: 'array',
+      items: { type: 'string' },
+    },
+    proposedUpdates: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['questionId', 'proposedAnswer'],
+        properties: {
+          questionId: { type: 'string', minLength: 1 },
+          questionText: { type: 'string' },
+          relatedRequirementId: { type: 'string' },
+          proposedAnswer: { type: 'string', minLength: 1 },
+          rationale: { type: 'string' },
+        },
+      },
+    },
+  },
+};
+
 const validateFn = ajv.compile(analysisJsonSchema);
+const validateChatFn = ajv.compile(chatResponseJsonSchema);
 
 /**
  * Validates against ajv JSON Schema and enforces sourceQuote & pending integrity.
@@ -166,11 +234,26 @@ export function validateAndNormalizeAnalysis(candidate, rawText) {
       ...item,
       sourceQuote: enforceQuote(item.sourceQuote),
     })),
+    hiddenRequirements: Array.isArray(candidate.hiddenRequirements)
+      ? candidate.hiddenRequirements
+      : [],
+    dependencies: Array.isArray(candidate.dependencies) ? candidate.dependencies : [],
+    assumptions: Array.isArray(candidate.assumptions)
+      ? candidate.assumptions.map((a) => ({
+          ...a,
+          // Assumptions are NEVER auto-confirmed; always flagged for human review
+          needsHumanReview: true,
+        }))
+      : [],
     vagueTerms: candidate.vagueTerms.filter(
-      (term) => typeof term === 'string' && term.trim() && normalizedRaw.toLowerCase().includes(term.toLowerCase())
+      (term) =>
+        typeof term === 'string' &&
+        term.trim() &&
+        normalizedRaw.toLowerCase().includes(term.toLowerCase())
     ),
     clarificationQuestions: candidate.clarificationQuestions.map((q) => {
-      const isAnswered = q.status === 'answered' && typeof q.answer === 'string' && q.answer.trim().length > 0;
+      const isAnswered =
+        q.status === 'answered' && typeof q.answer === 'string' && q.answer.trim().length > 0;
       return {
         ...q,
         answer: isAnswered ? q.answer.trim() : null,
@@ -189,4 +272,55 @@ export function validateAndNormalizeAnalysis(candidate, rawText) {
   };
 
   return { valid: true, errors: null, data: normalized };
+}
+
+/**
+ * Validates and normalizes AI clarification chatbot responses.
+ * Filters proposedUpdates to valid known clarification questions without auto-applying them.
+ */
+export function validateAndNormalizeChatResponse(candidate, currentAnalysis) {
+  const valid = validateChatFn(candidate);
+  if (!valid) {
+    const errors = (validateChatFn.errors || [])
+      .map((e) => `${e.instancePath || '/'} ${e.message}`)
+      .join('; ');
+    return { valid: false, errors, data: null };
+  }
+
+  const questionsById = new Map(
+    (currentAnalysis?.clarificationQuestions || []).map((q) => [q.id, q])
+  );
+
+  const normalizedProposed = Array.isArray(candidate.proposedUpdates)
+    ? candidate.proposedUpdates
+        .filter((u) => questionsById.has(u.questionId) && u.proposedAnswer.trim())
+        .map((u) => {
+          const targetQ = questionsById.get(u.questionId);
+          return {
+            questionId: targetQ.id,
+            questionText: u.questionText?.trim() || targetQ.text,
+            relatedRequirementId: targetQ.relatedRequirementId || u.relatedRequirementId || '',
+            proposedAnswer: u.proposedAnswer.trim(),
+            rationale: (u.rationale || 'Explicitly stated by the user in clarification chat.').trim(),
+          };
+        })
+    : [];
+
+  return {
+    valid: true,
+    errors: null,
+    data: {
+      reply: candidate.reply.trim(),
+      followUpQuestion:
+        typeof candidate.followUpQuestion === 'string' && candidate.followUpQuestion.trim()
+          ? candidate.followUpQuestion.trim()
+          : null,
+      suggestedDetailsToConfirm: Array.isArray(candidate.suggestedDetailsToConfirm)
+        ? candidate.suggestedDetailsToConfirm
+            .filter((s) => typeof s === 'string' && s.trim())
+            .slice(0, 5)
+        : [],
+      proposedUpdates: normalizedProposed,
+    },
+  };
 }
