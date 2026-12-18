@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireDeviceId } from '../middleware/deviceId.js';
-import { analyzeRateLimiter } from '../middleware/rateLimiter.js';
+import { analyzeRateLimiter, chatRateLimiter } from '../middleware/rateLimiter.js';
 import {
   analyzeBrief,
   submitClarifications,
@@ -19,7 +19,7 @@ router.use(requireDeviceId);
 
 router.post('/analyze', analyzeRateLimiter, analyzeBrief);
 router.post('/clarifications', analyzeRateLimiter, submitClarifications);
-router.post('/chat', analyzeRateLimiter, chatClarification);
+router.post('/chat', chatRateLimiter, chatClarification);
 
 router.get('/', listBriefs);
 router.post('/', createBrief);

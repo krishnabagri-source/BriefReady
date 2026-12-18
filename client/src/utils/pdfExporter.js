@@ -253,13 +253,21 @@ export function exportBriefToPdf(brief) {
   const sections = buildEditableSections(brief);
   const analysis = brief?.analysis || {};
 
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(18);
+  const titleLines = doc.splitTextToSize(sections.projectTitle || 'Project Brief', contentWidth);
+  const safeTitleLines = titleLines.length > 0 ? titleLines : ['Project Brief'];
+  const titleLineHeight = 22;
+  const extraTitleHeight = Math.max(0, safeTitleLines.length - 1) * titleLineHeight;
+  const bannerHeight = 108 + extraTitleHeight;
+
   // Navy header banner
   doc.setFillColor(...NAVY);
-  doc.rect(0, 0, pageWidth, 108, 'F');
+  doc.rect(0, 0, pageWidth, bannerHeight, 'F');
 
   // Gold accent bar
   doc.setFillColor(...GOLD);
-  doc.rect(0, 104, pageWidth, 4, 'F');
+  doc.rect(0, bannerHeight - 4, pageWidth, 4, 'F');
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
@@ -274,8 +282,9 @@ export function exportBriefToPdf(brief) {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
   doc.setTextColor(255, 255, 255);
-  const titleLines = doc.splitTextToSize(sections.projectTitle, contentWidth);
-  doc.text(titleLines[0] || 'Project Brief', margin, 64);
+  safeTitleLines.forEach((line, index) => {
+    doc.text(line, margin, 64 + index * titleLineHeight);
+  });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
@@ -289,10 +298,10 @@ export function exportBriefToPdf(brief) {
   doc.text(
     `${analysis.projectType || 'Project Brief'}  |  Date: ${dateStr}  |  Completeness Guide: ${pct}%`,
     margin,
-    86
+    86 + extraTitleHeight
   );
 
-  let y = 132;
+  let y = bannerHeight + 24;
 
   const ensureSpace = (needed = 48) => {
     if (y + needed > pageHeight - 54) {

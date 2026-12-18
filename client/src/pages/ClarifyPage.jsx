@@ -196,14 +196,22 @@ export function ClarifyPage() {
   const progressPct = totalCount > 0 ? Math.round((answeredCount / totalCount) * 100) : 0;
   const safeIndex = Math.min(activeIndex, Math.max(0, totalCount - 1));
 
-  const handleSaveAnswer = (questionId, value) => {
-    saveQuestionAnswer(brief.id, questionId, value, 'answered');
-    toast.success('Answer saved — brief updated');
+  const handleSaveAnswer = async (questionId, value) => {
+    try {
+      await saveQuestionAnswer(brief.id, questionId, value, 'answered');
+      toast.success('Answer saved — brief updated');
+    } catch (err) {
+      toast.error(err?.message || 'Could not save clarification answer. Please retry.');
+    }
   };
 
-  const handleMarkPending = (questionId) => {
-    saveQuestionAnswer(brief.id, questionId, null, 'pending');
-    toast('Question marked as Pending');
+  const handleMarkPending = async (questionId) => {
+    try {
+      await saveQuestionAnswer(brief.id, questionId, null, 'pending');
+      toast('Question marked as Pending');
+    } catch (err) {
+      toast.error(err?.message || 'Could not update question status. Please retry.');
+    }
   };
 
   const handleSyncWithAi = async () => {

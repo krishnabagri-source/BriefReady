@@ -62,16 +62,24 @@ export function AnalyzePage() {
   const assumptions = analysis?.assumptions || [];
   const scopeWarnings = analysis?.scopeWarnings || [];
 
-  const handleSaveItem = (groupKey, itemId, updates) => {
-    updateRequirementItem(brief.id, groupKey, itemId, updates);
-    toast.success('Requirement updated');
+  const handleSaveItem = async (groupKey, itemId, updates) => {
+    try {
+      await updateRequirementItem(brief.id, groupKey, itemId, updates);
+      toast.success('Requirement updated');
+    } catch (err) {
+      toast.error(err?.message || 'Could not save requirement update. Please retry.');
+    }
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
-    deleteRequirementItem(brief.id, deleteTarget.groupKey, deleteTarget.item.id);
-    setDeleteTarget(null);
-    toast.success('Item removed from brief');
+    try {
+      await deleteRequirementItem(brief.id, deleteTarget.groupKey, deleteTarget.item.id);
+      setDeleteTarget(null);
+      toast.success('Item removed from brief');
+    } catch (err) {
+      toast.error(err?.message || 'Could not remove item. Please retry.');
+    }
   };
 
   return (

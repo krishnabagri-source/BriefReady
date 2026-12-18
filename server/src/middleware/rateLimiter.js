@@ -29,3 +29,18 @@ export const analyzeRateLimiter = rateLimit({
     });
   },
 });
+
+export const chatRateLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (_req, res) => {
+    res.status(429).json({
+      error: {
+        code: 'CHAT_RATE_LIMIT',
+        message: 'Too many clarification chat messages from this device. Please wait a few minutes before retrying.',
+      },
+    });
+  },
+});

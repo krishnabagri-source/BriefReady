@@ -144,4 +144,4 @@ See [DEPLOYMENT_GUIDE.md](./DEPLOYMENT_GUIDE.md) for the complete verification c
 - **External / Dashboard Dependencies (Not Provisioned Inside Repository):**
   - Live **MongoDB Atlas** cloud persistence (`"Saved to cloud"`) requires configuring `MONGODB_URI` in Render; without it, the backend runs in stateless AI mode (`dbConnected: false`) and the frontend displays `"Saved on this device only"`.
   - Live **LLM responses** require a valid `GEMINI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY` configured on Render; without one, the backend returns labeled deterministic demo data (`isDemo: true`).
-  - **Vercel & Render production synchronization** requires setting `VITE_API_BASE_URL` on Vercel to the active Render URL (`https://briefready-backend-y5qg.onrender.com/api`) and setting `CORS_ORIGIN` on Render to the deployed Vercel origin, then redeploying both services.
+  - **Vercel & Render production synchronization** requires setting `VITE_API_BASE_URL` on Vercel to your active Render backend URL (e.g., `https://<your-render-service>.onrender.com/api`) and setting `CORS_ORIGIN` on Render to your deployed Vercel origin, then redeploying both services.

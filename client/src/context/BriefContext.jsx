@@ -15,10 +15,11 @@ function appendRevision(existingRevisions, action, briefData) {
   const questions = briefData?.analysis?.clarificationQuestions || [];
   const answeredCount = questions.filter((q) => q.status === 'answered').length;
   const pendingCount = questions.length - answeredCount;
+  const safeAction = String(action || 'Updated brief').trim().slice(0, 160) || 'Updated brief';
   const entry = {
     id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     timestamp: new Date().toISOString(),
-    action,
+    action: safeAction,
     completenessPct: briefData?.analysis?.completeness?.percentage ?? 0,
     answeredCount,
     pendingCount,
@@ -179,8 +180,8 @@ export function BriefProvider({ children }) {
     refreshBriefs();
   }, [refreshBriefs]);
 
-  const persistBrief = useCallback(async (briefObj) => {
-    const res = await storageAdapter.saveBrief(briefObj);
+  const persistBrief = useCallback(async (briefObj, options = {}) => {
+    const res = await storageAdapter.saveBrief(briefObj, options);
     setStorageMode(res.mode);
     setBriefs(storageAdapter.getBriefsLocal());
     return res.brief;
@@ -279,7 +280,7 @@ export function BriefProvider({ children }) {
           createdAt: existing?.createdAt || new Date().toISOString(),
         };
 
-        const saved = await persistBrief(briefRecord);
+        const saved = await persistBrief(briefRecord, { isNew: !existing });
         storageAdapter.clearDraft();
         setDraft({ rawText: '', activeBriefId: null, updatedAt: null });
         logActivity(
@@ -311,7 +312,7 @@ export function BriefProvider({ children }) {
           : 'Marked clarification question Pending',
         updatedBrief
       );
-      const saved = await persistBrief(updatedBrief);
+      const saved = await persistBrief(updatedBrief, { isNew: false });
       logActivity(
         'updated',
         status === 'answered'
@@ -374,7 +375,7 @@ export function BriefProvider({ children }) {
           revisions: appendRevision(target.revisions, 'Synced clarifications with AI', {
             analysis: nextAnalysis,
           }),
-        });
+        }, { isNew: false });
         logActivity('updated', `Synced clarifications for "${saved.title}"`, saved.id);
         return saved;
       } finally {
@@ -449,7 +450,7 @@ export function BriefProvider({ children }) {
         `Applied ${approvedUpdates.length} chat clarification update${approvedUpdates.length > 1 ? 's' : ''}`,
         working
       );
-      const saved = await persistBrief(working);
+      const saved = await persistBrief(working, { isNew: false });
       logActivity('updated', `Applied clarification chat update in "${saved.title}"`, saved.id);
       return saved;
     },
@@ -469,7 +470,7 @@ export function BriefProvider({ children }) {
           ...target.analysis,
           [groupKey]: nextList,
         },
-      });
+      }, { isNew: false });
       logActivity('updated', `Edited item in "${saved.title}"`, saved.id);
       return saved;
     },
@@ -489,7 +490,7 @@ export function BriefProvider({ children }) {
           ...target.analysis,
           [groupKey]: nextList,
         },
-      });
+      }, { isNew: false });
       logActivity('updated', `Removed item from "${saved.title}"`, saved.id);
       return saved;
     },
@@ -511,7 +512,7 @@ export function BriefProvider({ children }) {
         revisions: activityMsg
           ? appendRevision(target.revisions, activityMsg, target)
           : target.revisions || [],
-      });
+      }, { isNew: false });
       if (activityMsg) {
         logActivity('updated', activityMsg, saved.id);
       }
@@ -540,7 +541,7 @@ export function BriefProvider({ children }) {
           markCompleted ? 'Marked brief Completed' : 'Edited brief sections',
           target
         ),
-      });
+      }, { isNew: false });
       logActivity(
         'updated',
         markCompleted
@@ -565,7 +566,7 @@ export function BriefProvider({ children }) {
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
-      const saved = await persistBrief(copy);
+      const saved = await persistBrief(copy, { isNew: true });
       logActivity('created', `Duplicated "${source.title}"`, saved.id);
       return saved;
     },

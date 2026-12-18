@@ -9,7 +9,7 @@ import {
   clarificationChatSchema,
 } from '../src/validators/briefValidators.js';
 import { buildServerDemoChatReply } from '../src/services/ai/demoFallback.js';
-import { aiService, buildGeminiRequestConfig } from '../src/services/ai/aiService.js';
+import { aiService, buildGeminiRequestConfig, extractJsonText } from '../src/services/ai/aiService.js';
 import { env } from '../src/config/env.js';
 import { logger } from '../src/config/logger.js';
 import { createApp } from '../src/app.js';
@@ -268,4 +268,65 @@ test('aiService logs status, provider, model, and sanitized errorMessage without
   assert.equal(loggedErrors[0].meta.endpointMode, 'vertex-express');
   assert.equal(loggedErrors[0].meta.errorMessage.includes('test_secret_value_12345'), false);
   assert.equal(loggedErrors[0].meta.errorMessage.includes('[REDACTED_KEY]'), true);
+});
+
+test('extractJsonText strips fences and extracts outermost JSON object from prose', () => {
+  const clean = '{"ok":true}';
+  assert.equal(extractJsonText(clean), clean);
+
+  const fenced = 'Here you go:\n```json\n{"projectTitle": "Shop", "nested": {"count": 2}}\n```\nLet me know!';
+  assert.deepEqual(JSON.parse(extractJsonText(fenced)), {
+    projectTitle: 'Shop',
+    nested: { count: 2 },
+  });
+
+  const proseWrapped =
+    'Sure {placeholder} below is the JSON payload:\n{"summary":"Contains {braces} inside string","ok":true}\nThanks!';
+  assert.deepEqual(JSON.parse(extractJsonText(proseWrapped)), {
+    summary: 'Contains {braces} inside string',
+    ok: true,
+  });
+
+  const malformedProse = 'Output follows: {"projectTitle": broken} end.';
+  assert.equal(extractJsonText(malformedProse), '{"projectTitle": broken}');
+});
+
+test('chat route uses dedicated 60 req / 10 min rate limiter separate from analyze route', async (t) => {
+  t.mock.method(aiService, 'isConfigured', () => false);
+  const app = createApp({ corsOrigins: ['http://localhost:5173'] });
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-Device-Id': '550e8400-e29b-41d4-a716-446655440000',
+  };
+
+  const analyzeRes = await fetch(`${baseUrl}/api/briefs/analyze`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      rawText: 'Build a modern e-commerce website with user login and checkout.',
+    }),
+  });
+  assert.equal(analyzeRes.status, 200);
+  assert.equal(analyzeRes.headers.get('ratelimit-limit'), '20');
+
+  const analyzeJson = await analyzeRes.json();
+  const chatRes = await fetch(`${baseUrl}/api/briefs/chat`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      rawText: 'Build a modern e-commerce website with user login and checkout.',
+      analysis: analyzeJson.analysis,
+      message: 'Explain unclear items',
+      history: [],
+    }),
+  });
+  assert.equal(chatRes.status, 200);
+  assert.equal(chatRes.headers.get('ratelimit-limit'), '60');
 });

@@ -62,7 +62,7 @@ Configure these in **Render Dashboard → Environment**:
 
 ## 3. MongoDB Atlas Setup (Optional — For Cloud Sync)
 
-MongoDB is **not required** for `/api/health` or AI endpoints (`/api/briefs/analyze`, `/api/briefs/clarifications`). However, it **is required** for:
+MongoDB is **not required** for `/api/health` or AI endpoints (`/api/briefs/analyze`, `/api/briefs/clarifications`, `/api/briefs/chat`). However, it **is required** for:
 - `dbConnected: true` in `GET /api/health`
 - Cloud CRUD endpoints (`/api/briefs`, `GET/POST/PUT/DELETE`)
 - The frontend storage badge showing **`Saved to cloud`** instead of **`Saved on this device only`**

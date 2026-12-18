@@ -54,6 +54,7 @@ class StorageAdapter {
   constructor() {
     this.mode = 'local'; // 'cloud' | 'local'
     this._detectPromise = null;
+    this.cloudIds = new Set();
   }
 
   getStatusLabel() {
@@ -96,6 +97,9 @@ class StorageAdapter {
       try {
         const res = await listBriefsApi({ limit: 100 });
         const cloudBriefs = res?.briefs || [];
+        cloudBriefs.forEach((b) => {
+          if (b?.id) this.cloudIds.add(b.id);
+        });
         // Merge any unsynced local-only briefs into cloud on first sync
         const localBriefs = this.getBriefsLocal();
         const cloudIds = new Set(cloudBriefs.map((b) => b.id));
@@ -105,7 +109,10 @@ class StorageAdapter {
           for (const localItem of unsynced) {
             try {
               const created = await createBriefApi(localItem);
-              if (created?.brief) cloudBriefs.unshift(created.brief);
+              if (created?.brief) {
+                this.cloudIds.add(created.brief.id);
+                cloudBriefs.unshift(created.brief);
+              }
             } catch {
               // Ignore single sync error
             }
@@ -122,30 +129,71 @@ class StorageAdapter {
     return { briefs: this.getBriefsLocal(), mode: 'local' };
   }
 
-  async saveBrief(brief) {
+  async saveBrief(brief, { isNew } = {}) {
     const localSaved = upsertLocalBrief(brief);
 
     if (this.mode === 'cloud') {
-      try {
+      const shouldUpdateFirst =
+        isNew === false || (isNew !== true && this.cloudIds.has(localSaved.id));
+
+      const persistNew = async () => {
         const res = await createBriefApi(localSaved);
         if (res?.brief) {
+          this.cloudIds.add(res.brief.id);
           upsertLocalBrief(res.brief);
           return { brief: res.brief, mode: 'cloud' };
         }
+        return null;
+      };
+
+      const persistUpdate = async () => {
+        const res = await updateBriefApi(localSaved.id, localSaved);
+        if (res?.brief) {
+          this.cloudIds.add(res.brief.id);
+          upsertLocalBrief(res.brief);
+          return { brief: res.brief, mode: 'cloud' };
+        }
+        return null;
+      };
+
+      try {
+        const synced = shouldUpdateFirst ? await persistUpdate() : await persistNew();
+        if (synced) return synced;
       } catch (err) {
         if (!err.response || err.response.status === 503) {
           this.mode = 'local';
-        } else {
-          // Try PUT if POST conflicted or failed
+        } else if (shouldUpdateFirst && err.response.status === 404) {
           try {
-            const res = await updateBriefApi(localSaved.id, localSaved);
-            if (res?.brief) {
-              upsertLocalBrief(res.brief);
-              return { brief: res.brief, mode: 'cloud' };
+            const created = await persistNew();
+            if (created) return created;
+          } catch (fallbackErr) {
+            if (!fallbackErr.response || fallbackErr.response.status === 503) {
+              this.mode = 'local';
+            } else {
+              throw new Error(
+                fallbackErr.response.data?.error?.message ||
+                  'Could not save brief changes to the server.'
+              );
             }
-          } catch {
-            this.mode = 'local';
           }
+        } else if (!shouldUpdateFirst && err.response.status === 409) {
+          try {
+            const updated = await persistUpdate();
+            if (updated) return updated;
+          } catch (fallbackErr) {
+            if (!fallbackErr.response || fallbackErr.response.status === 503) {
+              this.mode = 'local';
+            } else {
+              throw new Error(
+                fallbackErr.response.data?.error?.message ||
+                  'Could not save brief changes to the server.'
+              );
+            }
+          }
+        } else {
+          throw new Error(
+            err.response.data?.error?.message || 'Could not save brief changes to the server.'
+          );
         }
       }
     }
@@ -154,6 +202,7 @@ class StorageAdapter {
   }
 
   async deleteBrief(id) {
+    this.cloudIds.delete(id);
     const nextLocal = this.getBriefsLocal().filter((b) => b.id !== id);
     writeJson(BRIEFS_KEY, nextLocal);
 
@@ -218,6 +267,7 @@ class StorageAdapter {
   }
 
   async clearAllDeviceData() {
+    this.cloudIds.clear();
     if (this.mode === 'cloud') {
       try {
         await clearDeviceBriefsApi();

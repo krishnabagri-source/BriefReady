@@ -103,12 +103,78 @@ async function fetchAiWithTimeout(url, options, meta = {}) {
   }
 }
 
-function extractJsonText(rawText) {
+function findBalancedJsonEnd(text, startIndex) {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = startIndex; i < text.length; i += 1) {
+    const ch = text[i];
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        return i;
+      }
+    }
+  }
+
+  return -1;
+}
+
+export function extractJsonText(rawText) {
   if (!rawText || typeof rawText !== 'string') return '';
-  const trimmed = rawText.trim();
-  const fencedMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  if (fencedMatch) return fencedMatch[1].trim();
-  return trimmed;
+  let candidate = rawText.trim();
+
+  const fencedMatch = candidate.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (fencedMatch) {
+    candidate = fencedMatch[1].trim();
+  }
+
+  if (candidate.startsWith('{') && candidate.endsWith('}')) {
+    try {
+      JSON.parse(candidate);
+      return candidate;
+    } catch {
+      // Fall through to scan for outermost balanced object
+    }
+  }
+
+  for (let idx = candidate.indexOf('{'); idx !== -1; idx = candidate.indexOf('{', idx + 1)) {
+    const endIdx = findBalancedJsonEnd(candidate, idx);
+    if (endIdx !== -1) {
+      const slice = candidate.slice(idx, endIdx + 1);
+      try {
+        JSON.parse(slice);
+        return slice;
+      } catch {
+        // Continue scanning in case leading prose contained `{...}`
+      }
+    }
+  }
+
+  const firstBrace = candidate.indexOf('{');
+  const lastBrace = candidate.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return candidate.slice(firstBrace, lastBrace + 1).trim();
+  }
+
+  return candidate;
 }
 
 async function callAnthropic(systemPrompt, userPrompt) {
