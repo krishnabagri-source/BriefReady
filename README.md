@@ -83,7 +83,7 @@ Copy the `.env.example` templates locally (never commit `.env` files):
 | `CORS_ORIGIN` | Yes (production) | Comma-separated allowed frontend origins without trailing slashes (supports wildcard DNS-label patterns like `https://<your-app>-*.vercel.app`). |
 | `MONGODB_URI` | Optional | MongoDB Atlas connection string. If omitted/offline, `/api/health`, `/api/briefs/analyze`, `/api/briefs/clarifications`, and `/api/briefs/chat` still work statelessly with `localStorage` persistence on the client. |
 | `AI_PROVIDER` | Recommended | `gemini`, `openai`, or `anthropic` (defaults to `gemini`). |
-| `GEMINI_API_KEY` / `GEMINI_MODEL` | Conditional | Required if `AI_PROVIDER=gemini` (model defaults to `gemini-2.0-flash`). |
+| `GEMINI_API_KEY` / `GEMINI_MODEL` | Conditional | Required if `AI_PROVIDER=gemini` (model defaults to `gemini-2.5-flash`, with automatic fallback if a model returns 400/404). |
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | Conditional | Required if `AI_PROVIDER=openai` (model defaults to `gpt-4o-mini`). |
 | `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | Conditional | Required if `AI_PROVIDER=anthropic` (model defaults to `claude-3-5-sonnet-latest`). |
 

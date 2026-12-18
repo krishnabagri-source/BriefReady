@@ -99,7 +99,7 @@ export const env = {
   geminiApiKey: isPlaceholderValue(process.env.GEMINI_API_KEY)
     ? ''
     : stripWrappingQuotes(process.env.GEMINI_API_KEY),
-  geminiModel: stripWrappingQuotes(process.env.GEMINI_MODEL) || 'gemini-2.0-flash',
+  geminiModel: stripWrappingQuotes(process.env.GEMINI_MODEL) || 'gemini-2.5-flash',
 };
 
 export function hasConfiguredAiKey(provider = env.aiProvider) {

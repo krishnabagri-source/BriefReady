@@ -52,7 +52,7 @@ Configure these in **Render Dashboard → Environment**:
 | `ANTHROPIC_API_KEY` | Conditional | Required if `AI_PROVIDER=anthropic`. |
 | `ANTHROPIC_MODEL` | Optional | Defaults to `claude-3-5-sonnet-latest`. |
 | `GEMINI_API_KEY` | Conditional | Required if `AI_PROVIDER=gemini`. |
-| `GEMINI_MODEL` | Optional | Defaults to `gemini-2.0-flash`. |
+| `GEMINI_MODEL` | Optional | Defaults to `gemini-2.5-flash` (use an active model such as `gemini-2.5-flash` or `gemini-3-flash-preview`). |
 | `MONGODB_URI` | Optional | MongoDB Atlas connection string. Leave unset (or omit) to run in stateless AI mode with browser `localStorage` fallback. |
 | `PORT` | Auto-set by Render | Do not hardcode; Render injects `PORT` automatically and `server/src/config/env.js` reads `Number(process.env.PORT) || 5000`. |
 

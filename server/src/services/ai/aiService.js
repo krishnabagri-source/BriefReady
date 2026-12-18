@@ -20,14 +20,85 @@ import {
 } from './demoFallback.js';
 
 const AI_REQUEST_TIMEOUT_MS = 30000;
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const GEMINI_FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-3-flash-preview', 'gemini-2.5-flash-lite'];
 
 function sanitizeProviderErrorText(text) {
   if (!text || typeof text !== 'string') return '';
   return text
     .replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]')
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._-]+/gi, '$1[REDACTED_KEY]')
     .replace(/\b(AQ\.|AIza|sk-)[A-Za-z0-9._-]+/g, '[REDACTED_KEY]')
     .trim()
     .slice(0, 300);
+}
+
+function classifyUpstreamFailure(statusCode, provider, endpointMode) {
+  if (statusCode === 401) {
+    return {
+      upstreamCode: 'AI_UPSTREAM_UNAUTHORIZED',
+      hint: `Upstream ${provider} rejected authentication (401). Verify the configured API key is active and valid.`,
+    };
+  }
+  if (statusCode === 403) {
+    return {
+      upstreamCode: 'AI_UPSTREAM_FORBIDDEN',
+      hint:
+        endpointMode === 'vertex-express'
+          ? 'Upstream denied access (403). Verify your AQ. Vertex AI Express key is active and permitted for Express Mode.'
+          : `Upstream ${provider} denied access (403). Verify API key permissions and billing.`,
+    };
+  }
+  if (statusCode === 404) {
+    return {
+      upstreamCode: 'AI_UPSTREAM_MODEL_NOT_FOUND',
+      hint: `Configured ${provider} model was not found or is retired (404). Update the model env var to an active model.`,
+    };
+  }
+  if (statusCode === 429) {
+    return {
+      upstreamCode: 'AI_UPSTREAM_RATE_LIMITED',
+      hint: `Upstream ${provider} rate limit or quota exceeded (429). Retry shortly or check provider quota.`,
+    };
+  }
+  if (statusCode === 400) {
+    return {
+      upstreamCode: 'AI_UPSTREAM_BAD_REQUEST',
+      hint: `Upstream ${provider} rejected the request parameters or model configuration (400).`,
+    };
+  }
+  if (statusCode >= 500) {
+    return {
+      upstreamCode: 'AI_UPSTREAM_UNAVAILABLE',
+      hint: `Upstream ${provider} returned a server error (${statusCode}). Please retry shortly.`,
+    };
+  }
+  return {
+    upstreamCode: 'AI_UPSTREAM_ERROR',
+    hint: `Upstream ${provider} returned HTTP ${statusCode}.`,
+  };
+}
+
+function createProviderFailureError({ provider, model, endpointMode, statusCode, errorMessage }) {
+  const { upstreamCode, hint } = classifyUpstreamFailure(statusCode, provider, endpointMode);
+  logger.error('AI provider request failed', {
+    provider,
+    model,
+    ...(endpointMode ? { endpointMode } : {}),
+    statusCode,
+    upstreamCode,
+    errorMessage,
+  });
+
+  return new AppError(502, 'AI_PROVIDER_ERROR', 'The AI service is temporarily unavailable. Please retry.', {
+    upstreamCode,
+    hint,
+    provider,
+    model,
+    ...(endpointMode ? { endpointMode } : {}),
+    upstreamStatus: statusCode,
+    sanitizedMessage: errorMessage,
+  });
 }
 
 async function readProviderErrorMessage(response) {
@@ -50,6 +121,27 @@ export function isVertexExpressApiKey(apiKey) {
   return typeof apiKey === 'string' && apiKey.trim().startsWith('AQ.');
 }
 
+export function normalizeGeminiModel(model) {
+  const cleaned = String(model || DEFAULT_GEMINI_MODEL)
+    .trim()
+    .replace(/^['"]+|['"]+$/g, '')
+    .trim()
+    .replace(/^publishers\/google\/models\//i, '')
+    .replace(/^models\//i, '');
+  return cleaned || DEFAULT_GEMINI_MODEL;
+}
+
+export function getGeminiModelCandidates(primaryModel) {
+  const normalizedPrimary = normalizeGeminiModel(primaryModel);
+  const candidates = [normalizedPrimary];
+  for (const fallback of GEMINI_FALLBACK_MODELS) {
+    if (!candidates.includes(fallback)) {
+      candidates.push(fallback);
+    }
+  }
+  return candidates.slice(0, 3);
+}
+
 /**
  * Selects the appropriate Google Gemini REST endpoint and header auth:
  * - Keys starting with `AQ.` are Vertex AI Express Mode keys -> aiplatform.googleapis.com
@@ -57,7 +149,8 @@ export function isVertexExpressApiKey(apiKey) {
  */
 export function buildGeminiRequestConfig(apiKey, model) {
   const trimmedKey = (apiKey || '').trim();
-  const encodedModel = encodeURIComponent((model || 'gemini-2.0-flash').trim());
+  const normalizedModel = normalizeGeminiModel(model);
+  const encodedModel = encodeURIComponent(normalizedModel);
   const useVertexExpress = isVertexExpressApiKey(trimmedKey);
   const url = useVertexExpress
     ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodedModel}:generateContent`
@@ -65,6 +158,7 @@ export function buildGeminiRequestConfig(apiKey, model) {
 
   return {
     mode: useVertexExpress ? 'vertex-express' : 'gemini-developer',
+    model: normalizedModel,
     url,
     headers: {
       'Content-Type': 'application/json',
@@ -200,13 +294,12 @@ async function callAnthropic(systemPrompt, userPrompt) {
 
   if (!response.ok) {
     const errorMessage = await readProviderErrorMessage(response);
-    logger.error('AI provider request failed', {
+    throw createProviderFailureError({
       provider: 'anthropic',
       model: env.anthropicModel,
       statusCode: response.status,
       errorMessage,
     });
-    throw new AppError(502, 'AI_PROVIDER_ERROR', 'The AI service is temporarily unavailable. Please retry.');
   }
 
   const json = await response.json();
@@ -237,13 +330,12 @@ async function callOpenAI(systemPrompt, userPrompt) {
 
   if (!response.ok) {
     const errorMessage = await readProviderErrorMessage(response);
-    logger.error('AI provider request failed', {
+    throw createProviderFailureError({
       provider: 'openai',
       model: env.openaiModel,
       statusCode: response.status,
       errorMessage,
     });
-    throw new AppError(502, 'AI_PROVIDER_ERROR', 'The AI service is temporarily unavailable. Please retry.');
   }
 
   const json = await response.json();
@@ -251,46 +343,68 @@ async function callOpenAI(systemPrompt, userPrompt) {
 }
 
 async function callGemini(systemPrompt, userPrompt) {
-  const { mode, url, headers } = buildGeminiRequestConfig(env.geminiApiKey, env.geminiModel);
-
-  const response = await fetchAiWithTimeout(
-    url,
-    {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: systemPrompt }],
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: userPrompt }],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.2,
-          responseMimeType: 'application/json',
-        },
-      }),
+  const candidates = getGeminiModelCandidates(env.geminiModel);
+  const requestBody = JSON.stringify({
+    systemInstruction: {
+      parts: [{ text: systemPrompt }],
     },
-    { provider: 'gemini', model: env.geminiModel, endpointMode: mode }
-  );
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: userPrompt }],
+      },
+    ],
+    generationConfig: {
+      temperature: 0.2,
+      responseMimeType: 'application/json',
+    },
+  });
 
-  if (!response.ok) {
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidateModel = candidates[i];
+    const { mode, model, url, headers } = buildGeminiRequestConfig(env.geminiApiKey, candidateModel);
+
+    const response = await fetchAiWithTimeout(
+      url,
+      {
+        method: 'POST',
+        headers,
+        body: requestBody,
+      },
+      { provider: 'gemini', model, endpointMode: mode }
+    );
+
+    if (response.ok) {
+      const json = await response.json();
+      return json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    }
+
     const errorMessage = await readProviderErrorMessage(response);
-    logger.error('AI provider request failed', {
+    const hasNextCandidate = i < candidates.length - 1;
+    const isModelCompatibilityStatus = response.status === 400 || response.status === 404;
+
+    if (hasNextCandidate && isModelCompatibilityStatus) {
+      logger.warn('Gemini model returned compatibility error; retrying fallback model', {
+        provider: 'gemini',
+        model,
+        nextModel: candidates[i + 1],
+        endpointMode: mode,
+        statusCode: response.status,
+        errorMessage,
+      });
+      continue;
+    }
+
+    throw createProviderFailureError({
       provider: 'gemini',
-      model: env.geminiModel,
+      model,
       endpointMode: mode,
       statusCode: response.status,
       errorMessage,
     });
-    throw new AppError(502, 'AI_PROVIDER_ERROR', 'The AI service is temporarily unavailable. Please retry.');
   }
 
-  const json = await response.json();
-  return json?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  return '';
 }
 
 async function invokeProvider(userPrompt, systemPrompt = BRIEFREADY_SYSTEM_PROMPT) {

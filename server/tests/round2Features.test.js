@@ -9,7 +9,13 @@ import {
   clarificationChatSchema,
 } from '../src/validators/briefValidators.js';
 import { buildServerDemoChatReply } from '../src/services/ai/demoFallback.js';
-import { aiService, buildGeminiRequestConfig, extractJsonText } from '../src/services/ai/aiService.js';
+import {
+  aiService,
+  buildGeminiRequestConfig,
+  extractJsonText,
+  getGeminiModelCandidates,
+  normalizeGeminiModel,
+} from '../src/services/ai/aiService.js';
 import { env } from '../src/config/env.js';
 import { logger } from '../src/config/logger.js';
 import { createApp } from '../src/app.js';
@@ -329,4 +335,155 @@ test('chat route uses dedicated 60 req / 10 min rate limiter separate from analy
   });
   assert.equal(chatRes.status, 200);
   assert.equal(chatRes.headers.get('ratelimit-limit'), '60');
+});
+
+test('normalizeGeminiModel strips prefixes and Vertex Express retries fallback model on 404', async (t) => {
+  assert.equal(normalizeGeminiModel('models/gemini-2.5-flash'), 'gemini-2.5-flash');
+  assert.equal(
+    normalizeGeminiModel('publishers/google/models/gemini-3-flash-preview'),
+    'gemini-3-flash-preview'
+  );
+  assert.deepEqual(getGeminiModelCandidates('gemini-2.0-flash'), [
+    'gemini-2.0-flash',
+    'gemini-2.5-flash',
+    'gemini-3-flash-preview',
+  ]);
+
+  const prevProvider = env.aiProvider;
+  const prevKey = env.geminiApiKey;
+  const prevModel = env.geminiModel;
+  env.aiProvider = 'gemini';
+  env.geminiApiKey = 'AQ.test_express_fallback_key';
+  env.geminiModel = 'gemini-2.0-flash';
+
+  const requestedUrls = [];
+  t.mock.method(logger, 'warn', () => {});
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    requestedUrls.push(String(url));
+    if (requestedUrls.length === 1) {
+      return new Response(
+        JSON.stringify({ error: { code: 404, message: 'Model gemini-2.0-flash is retired.' } }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    projectTitle: 'E-Commerce Storefront',
+                    summary: 'Storefront with login.',
+                    projectType: 'Web Application',
+                    confirmed: [],
+                    unclear: [],
+                    missing: [],
+                    hiddenRequirements: [],
+                    dependencies: [],
+                    assumptions: [],
+                    scopeWarnings: [],
+                    vagueTerms: [],
+                    clarificationQuestions: [],
+                    deliverables: [],
+                    completeness: { percentage: 35, explanation: 'Baseline' },
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  });
+
+  t.after(() => {
+    env.aiProvider = prevProvider;
+    env.geminiApiKey = prevKey;
+    env.geminiModel = prevModel;
+  });
+
+  const result = await aiService.analyzeRequirements(
+    'Build a modern e-commerce website with user login.',
+    'req-fallback-test'
+  );
+  assert.equal(result.isDemo, false);
+  assert.equal(result.provider, 'gemini');
+  assert.equal(requestedUrls.length, 2);
+  assert.match(requestedUrls[0], /publishers\/google\/models\/gemini-2\.0-flash:generateContent$/);
+  assert.match(requestedUrls[1], /publishers\/google\/models\/gemini-2\.5-flash:generateContent$/);
+});
+
+test('502 AI_PROVIDER_ERROR surfaces safe upstreamCode/hint and non-prod details without leaking keys', async (t) => {
+  const prevProvider = env.aiProvider;
+  const prevKey = env.openaiApiKey;
+  const prevModel = env.openaiModel;
+  const prevNodeEnv = env.nodeEnv;
+
+  env.aiProvider = 'openai';
+  env.openaiApiKey = 'sk-proj-secret_value_abc';
+  env.openaiModel = 'gpt-4o-mini';
+
+  t.mock.method(logger, 'error', () => {});
+  const originalFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (String(url).startsWith('http://127.0.0.1:')) {
+      return originalFetch(url, options);
+    }
+    return new Response(
+      JSON.stringify({
+        error: { message: 'Incorrect API key provided: sk-proj-secret_value_abc' },
+      }),
+      { status: 401, headers: { 'Content-Type': 'application/json' } }
+    );
+  });
+
+  t.after(() => {
+    env.aiProvider = prevProvider;
+    env.openaiApiKey = prevKey;
+    env.openaiModel = prevModel;
+    env.nodeEnv = prevNodeEnv;
+  });
+
+  const app = createApp({ corsOrigins: ['http://localhost:5173'] });
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-Device-Id': '550e8400-e29b-41d4-a716-446655440000',
+  };
+
+  env.nodeEnv = 'development';
+  const devRes = await fetch(`${baseUrl}/api/briefs/analyze`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ rawText: 'Build an interactive analytics portal with user roles.' }),
+  });
+  assert.equal(devRes.status, 502);
+  const devJson = await devRes.json();
+  assert.equal(devJson.error.code, 'AI_PROVIDER_ERROR');
+  assert.equal(devJson.error.upstreamCode, 'AI_UPSTREAM_UNAUTHORIZED');
+  assert.ok(devJson.error.hint);
+  assert.equal(devJson.error.details.upstreamStatus, 401);
+  assert.equal(devJson.error.details.upstreamMessage.includes('secret_value_abc'), false);
+  assert.equal(devJson.error.details.upstreamMessage.includes('[REDACTED_KEY]'), true);
+
+  env.nodeEnv = 'production';
+  const prodRes = await fetch(`${baseUrl}/api/briefs/analyze`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ rawText: 'Build an interactive analytics portal with user roles.' }),
+  });
+  assert.equal(prodRes.status, 502);
+  const prodJson = await prodRes.json();
+  assert.equal(prodJson.error.code, 'AI_PROVIDER_ERROR');
+  assert.equal(prodJson.error.upstreamCode, 'AI_UPSTREAM_UNAUTHORIZED');
+  assert.equal(prodJson.error.details, undefined);
 });
